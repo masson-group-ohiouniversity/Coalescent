@@ -1,0 +1,179 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Coalescent</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<script src="vendor/plotly.min.js"></script>
+
+<header>
+  <h1>Coalescent <small id="version" style="font-weight:400;opacity:.6"></small></h1>
+  <div class="file-chip" id="filechip">no workbook loaded</div>
+  <div class="spacer"></div>
+  <a class="hdr-link" href="tutorials/index.html" target="_blank" rel="noopener" title="step-by-step tutorials with their data (opens in a new tab)">tutorials</a>
+  <a class="hdr-link" href="manual.html" target="_blank" rel="noopener" title="the user manual (opens in a new tab)">manual</a>
+  <button id="btn-reset" class="ghost small" title="clear the loaded spectra, regions and results">reset</button>
+  <button id="btn-quit" class="ghost small">quit server</button>
+</header>
+
+<main>
+  <!-- ------------------------------------------------ sidebar -->
+  <aside>
+    <section><details id="sec1" open><summary><span class="step">1</span>
+      Data &mdash; workbook, CSV series or saved session</summary>
+      <label class="filebtn">
+        <input type="file" id="file" accept=".xlsx,.xlsm,.csv,.txt,.json" multiple>
+        <span>Choose an Excel file, several CSVs, or a session (.json)&hellip;</span>
+      </label>
+      <div class="row">
+        <label>Spectrometer (MHz)
+          <input type="number" id="sf" value="400.13" step="0.01">
+        </label>
+      </div>
+      <label>Thermocouple uncertainty, random (K)
+        <input type="number" id="tr" value="0.5" step="0.1"></label>
+      <label>Thermocouple uncertainty, systematic (K)
+        <input type="number" id="ts" value="1.0" step="0.1"></label>
+      <label>Units
+        <select id="units">
+          <option value="kcal">kcal/mol and cal/mol/K</option>
+          <option value="kJ">kJ/mol and J/mol/K</option>
+        </select>
+      </label>
+      <details id="tempdet">
+        <summary>Temperatures <span class="muted" id="tempcount"></span></summary>
+        <div class="row">
+          <label>Units
+            <select id="tunit"><option value="K">K</option>
+              <option value="C">&deg;C</option></select>
+          </label>
+          <button id="btn-reparse" class="ghost small">re-read from tab names</button>
+        </div>
+        <table id="temptable"></table>
+        <button id="btn-temps" class="ghost small">Apply temperatures</button>
+      </details>
+    </section>
+
+    </details></section>
+    <section><details id="sec2"><summary><span class="step">2</span>
+      Preprocessing</summary>
+      <div class="row">
+        <label>Normalise
+          <select id="norm">
+            <option value="max">to tallest peak</option>
+            <option value="area">to area</option>
+            <option value="">none</option>
+          </select>
+        </label>
+      </div>
+      <label class="check"><input type="checkbox" id="als">
+        baseline correct (asymmetric least squares)</label>
+
+      <label>Manual alignment</label>
+      <div class="pickrow">
+        <label>Spectrum
+          <select id="alignT"></select>
+        </label>
+        <button class="pick" data-pick="drag" title="press on the selected spectrum and drag it left or right">drag</button>
+        <button class="pick" data-pick="calib" title="click a point of the selected spectrum, then enter the chemical shift it should have">calibrate</button>
+      </div>
+      <label class="check"><input type="checkbox" id="calibAll">
+        calibration moves every spectrum by the same amount</label>
+      <div id="offsetrows" class="out"></div>
+
+      <label>Non-exchanging peaks &rarr; pin 1/T<sub>2</sub></label>
+      <div id="refrows"></div>
+      <button id="btn-addref" class="ghost small wide">+ add a reference peak</button>
+      <div id="refout" class="out"></div>
+
+      <div class="pickrow">
+        <label>Signal-free window &rarr; noise weighting
+          <span class="range"><input type="number" id="noise0" step="0.001"
+            placeholder="from"><input type="number" id="noise1" step="0.001"
+            placeholder="to"></span>
+        </label>
+        <button class="pick" data-pick="noise" title="drag across empty baseline">drag</button>
+      </div>
+      <div id="r2out" class="out"></div>
+    </section>
+
+    </details></section>
+    <section><details id="sec3"><summary><span class="step">3</span>
+      Regions</summary>
+      <button id="btn-addregion" class="pick wide" data-pick="region">
+        Drag to add a region</button>
+      <div id="regions"></div>
+      <div class="row nrow">
+        <button id="btn-autowin-all" class="pick"
+          title="Run auto window on every region that has its two sites, with this margin: each spectrum gets its own window, centred on that region's signals and reaching this far beyond each of the two signals as they stand under slow exchange.">
+          auto window, all regions</button>
+        <label>margin (ppm) <input type="number" id="nwin-all" step="0.01" min="0"
+          value="0.05"></label>
+      </div>
+      <button id="btn-settings-all" class="pick wide"
+        title="Copy the populations, 1/T₂ and link group of the first region to every other region. A region drawn after the first inherits them anyway.">
+        apply region 1's settings to all regions</button>
+      <button id="btn-fit" class="primary big">Fit all regions</button>
+      <div class="bar" id="fitbar" hidden><i></i></div>
+      <div id="fitstatus" class="out"></div>
+      <div class="pickrow" id="saverow" hidden>
+        <label>Save results to
+          <input type="text" id="outdir" value="~/Coalescent_results">
+        </label>
+        <button id="btn-save" class="ghost small">save</button>
+      </div>
+      <div id="saveout" class="out"></div>
+    </details></section>
+
+    <section><details id="sec4"><summary><span class="step">4</span>
+      Figures</summary>
+      <p class="hint">A stacked figure of fitted spectra, one column per region: data in
+        black, fit in red, the temperature at the left of each trace. One line per column:
+        the region (its number or name), a colon, then the spectra from bottom to top, as
+        temperatures or as their numbers in the temperature table (1 = the coldest).
+        <code>#273</code> leaves that spectrum unlabelled; a line <code>T: 268, 273, …</code>
+        makes a column of temperatures at the left and labels no spectrum
+        (<code>T, 1:</code> writes them with one decimal, <code>T, 0:</code> with none).</p>
+      <textarea id="figspec" rows="4" spellcheck="false"
+        placeholder="1: 273, 283, 298, 303&#10;2: 310, 320, 345"></textarea>
+      <div class="row nrow">
+        <label>width <select id="figwidth">
+          <option value="3.3">3.3 in (one column)</option>
+          <option value="6.5">6.5 in (two columns)</option></select></label>
+        <label>file <input type="text" id="figname" value="figure_stack.png"></label>
+      </div>
+      <div class="pickrow">
+        <button id="btn-figure" class="pick wide">make figure</button>
+      </div>
+      <div id="figout" class="out"></div>
+      <img id="figpreview" alt="" hidden style="width:100%;border:1px solid var(--line);border-radius:6px;margin-top:6px">
+    </details></section>
+  </aside>
+
+  <!-- ------------------------------------------------ main panel -->
+  <div class="content">
+    <div id="pickbar" hidden><span id="pickmsg"></span>
+      <span id="pickppm" class="ppmread"></span>
+      <button id="pickcancel" class="ghost small">cancel</button></div>
+    <div class="plotbar">
+      <span id="amplabel" class="muted" title="scroll with two fingers (or the mouse wheel) over the stack to make the traces taller or shorter; the spacing stays">scale ×1.0</span>
+      <label class="check" id="fitstoggle" hidden><input type="checkbox"
+        id="showfits" checked> show fits</label>
+      <span class="spacer"></span>
+      <span id="zoomchip" hidden>showing <b id="zoomlabel"></b>
+        <button id="zoomreset" class="ghost small">full range</button></span>
+      <button id="zoomregion" class="ghost small">zoom to selected region</button>
+    </div>
+    <div id="stack" class="plot tall" hidden></div>
+    <div id="empty" class="empty">
+      <p>Load a workbook to see the variable-temperature stack.</p>
+    </div>
+
+    <div id="results" hidden>
+      <nav class="tabs" id="restabs"></nav>
+      <div id="respanels"></div>
+    </div>
+  </div>
+</main>
+
+<div id="toast" hidden></div>
+<script src="app.js"></script>

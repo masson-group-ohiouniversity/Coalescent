@@ -1,0 +1,712 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coalescent — Manual</title>
+<style>
+:root{--bg:#f7f7f5;--panel:#fff;--ink:#1c1c1a;--muted:#6b6b66;--line:#e2e2dd;
+  --accent:#a4243b;--blue:#2f5d8a;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--font)}
+.top{position:sticky;top:0;z-index:5;display:flex;gap:14px;align-items:center;
+  padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+.top b{font-size:15px}
+.top a{color:var(--muted);text-decoration:none;font-size:13px;padding:3px 8px;border-radius:6px}
+.top a:hover{background:var(--bg);color:var(--ink)}
+.top a.on{color:var(--ink);font-weight:600}
+.top .sp{flex:1}
+.wrap{display:grid;grid-template-columns:230px minmax(0,1fr);gap:36px;
+  max-width:1700px;margin:0 auto;padding:24px 28px 80px}
+nav.toc{position:sticky;top:58px;align-self:start;max-height:calc(100vh - 70px);
+  overflow:auto;font-size:13px;padding-right:8px}
+nav.toc ul{list-style:none;margin:0;padding:0}
+nav.toc ul ul{padding-left:12px;margin:2px 0 6px}
+nav.toc li{margin:3px 0}
+nav.toc a{color:var(--muted);text-decoration:none}
+nav.toc a:hover{color:var(--ink)}
+main{min-width:0}
+h1,h2,h3,h4{scroll-margin-top:64px}
+h1{font-size:26px;letter-spacing:-.01em;margin:0 0 18px}
+h2{font-size:20px;margin:40px 0 10px;padding-top:6px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:26px 0 8px}
+h4{font-size:14px;margin:18px 0 6px}
+a{color:var(--blue)}
+code{font:13px/1.4 var(--mono);background:#ececea;border-radius:4px;padding:1px 4px}
+pre{background:#1c1c1a;color:#f3f3f0;padding:12px 14px;border-radius:8px;overflow:auto;
+  font:12.5px/1.5 var(--mono)}
+pre code{background:none;color:inherit;padding:0;font-size:inherit}
+table{border-collapse:collapse;margin:10px 0 18px;font-size:13.5px;display:block;overflow:auto;max-width:100%}
+th,td{border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top;background:var(--panel)}
+th{background:#efefec;font-weight:600}
+ul,ol{padding-left:22px}
+li{margin:4px 0}
+li>ul,li>ol{margin-top:4px}
+figure{margin:22px 0;max-width:100%}
+figure img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:#fff}
+figure img.natural{display:block}
+figcaption{font-size:13px;color:var(--muted);margin-top:7px;line-height:1.45}
+.figrow{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;max-width:100%}
+.figrow figure{flex:1 1 260px;margin:12px 0}
+footer{margin-top:50px;font-size:12px;color:var(--muted)}
+@media (max-width:900px){.wrap{grid-template-columns:1fr;gap:14px}
+  nav.toc{position:static;max-height:none;border-bottom:1px solid var(--line);padding-bottom:10px}}
+@media print{.top,nav.toc{display:none}.wrap{display:block;padding:0}pre{color:#000;background:#f2f2f2}}
+</style>
+</head>
+<body>
+<div class="top"><b>Coalescent</b><a href="manual.html" class=on>Manual</a><a href="methods.html">Methods</a><a href="benchmarks.html">Benchmarks</a><a href="tutorials/index.html">Tutorials</a><span class="sp"></span><a href="index.html" title="the application, when this page is served by it">app</a><a href="https://github.com/masson-group-ohiouniversity/Coalescent">GitHub</a></div>
+<div class="wrap">
+<nav class="toc"><div class="toc">
+<ul>
+<li><a href="#1-installation">1. Installation</a></li>
+<li><a href="#2-input-data">2. Input data</a></li>
+<li><a href="#3-the-graphical-interface">3. The graphical interface</a><ul>
+<li><a href="#step-1-data">Step 1 — Data</a></li>
+<li><a href="#step-2-preprocessing">Step 2 — Preprocessing</a></li>
+<li><a href="#step-3-regions">Step 3 — Regions</a></li>
+<li><a href="#results">Results</a></li>
+<li><a href="#step-4-figures">Step 4 — Figures</a></li>
+</ul>
+</li>
+<li><a href="#4-command-line">4. Command line</a></li>
+<li><a href="#5-output-files">5. Output files</a></li>
+<li><a href="#6-reading-the-results">6. Reading the results</a></li>
+<li><a href="#7-test-data">7. Test data</a></li>
+<li><a href="#8-limits-and-notes">8. Limits and notes</a></li>
+<li><a href="#9-troubleshooting">9. Troubleshooting</a></li>
+<li><a href="#10-citing">10. Citing</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="coalescent-user-manual">Coalescent — user manual</h1>
+<p>Version 1.0.0. Coalescent fits exchange-broadened NMR lineshapes recorded at
+several temperatures and returns the activation parameters ΔH‡, ΔS‡ and ΔG‡
+of the exchange. When the exchanging sites are unequally populated it also
+returns the ground-state ΔH°, ΔS° and ΔG° from the same spectra, and the
+barrier of the reverse step. There is a graphical interface that runs in your
+browser and a command line; both use the same fitting code.</p>
+<p>The reasoning behind the choices the program makes is in <a href="methods.html">METHODS.md</a>.
+The numbers quoted below are regenerated by <code>python examples/run_examples.py</code>
+and listed in <a href="benchmarks.html">examples/BENCHMARKS.md</a>. An HTML copy
+of this manual opens from the <em>manual</em> link in the page header of the
+application, and is in <code>webapp/static/manual.html</code>. <code>MANUAL.html</code>, at the top
+of the package, is the same page as one file with its figures embedded: it
+opens in any browser by double-click, without the application.</p>
+<figure>
+<img src="docs/gui_overview.png" alt="The Coalescent page after fitting the DMF example: settings on the left, the stack of ten spectra on the right with the fitted lineshapes drawn in red over the region">
+<figcaption>The interface after fitting the DMF example. The settings run down the left; the stack of spectra on the right has the fitted lineshapes drawn over the region in its colour, the reference peak and the noise window shaded.</figcaption>
+</figure>
+
+<figure>
+<img src="docs/gui_zoom.png" alt="The same stack zoomed to the fitted region, showing the two N-methyl signals coalescing from 350 to 440 K with the fit over each spectrum">
+<figcaption><em>Zoom to selected region</em> frames the region: the two N-methyl signals of DMF merging between 350 and 440 K, each spectrum with its fit.</figcaption>
+</figure>
+
+<h2 id="1-installation">1. Installation</h2>
+<p>Python 3.10 or newer, with numpy, scipy, pandas, openpyxl and matplotlib:</p>
+<pre><code class="language-bash">python3 -m pip install -r requirements.txt
+</code></pre>
+<p>Nothing else is installed. The graphical interface runs on Python's built-in
+web server with a bundled copy of Plotly, works offline, and listens on
+127.0.0.1 only: nothing leaves your machine.</p>
+<pre><code class="language-bash">python3 coalescent.py                 # opens http://127.0.0.1:8765/ in your browser
+python3 coalescent.py --port 9000     # another port;  --no-browser  to not open a tab
+python3 coalescent.py --stop          # shut down a running copy
+</code></pre>
+<p>Launching it twice is harmless: the second launch notices the first and opens
+its tab. If an unrelated program holds the port, the next free one is used and
+printed. Stop the server with <em>quit server</em> on the page, Ctrl+C in the
+terminal, or <code>--stop</code>. A red banner saying the server started before the
+current source files means the code on disk has changed since launch: quit and
+relaunch.</p>
+<h2 id="2-input-data">2. Input data</h2>
+<p>One spectrum per temperature, as chemical shift (ppm) and intensity, phased and
+referenced as you normally would. Baseline correction is not needed (see
+METHODS, <em>Baselines</em>). You also need the spectrometer's ¹H frequency in MHz, to
+convert ppm to Hz.</p>
+<p><strong>Excel workbook</strong> — one tab per temperature, column A = ppm, column B =
+intensity; a header row is skipped if present. The temperature is read from
+the tab name (the first number in it, in K or °C as you choose); anything
+misread is corrected in the Temperatures table.</p>
+<p><strong>CSV series</strong> — one file per temperature, named <code>NAME_temperature.csv</code> or
+<code>.txt</code>: <code>sample_278.csv</code>, <code>sample_270.5.csv</code>. Two numeric columns, chemical
+shift then intensity; tab, comma, semicolon or space separated; header
+optional; decimal point or comma; descending ppm is fine. Select all the files
+of a series at once. If their stems differ you are asked to confirm, since that
+usually means two experiments were selected together; two files at the same
+temperature are flagged.</p>
+<p><strong>Configuration file</strong> — the JSON a command-line analysis is written from
+(section 4). Choosing one sets the analysis up: the spectra it names are
+loaded (looked for next to the examples and the tutorials, in the program's
+folder, in the working directory, then by name; if they are not found you are
+asked to select them), the preprocessing and regions are filled in, and you
+press <em>Fit all regions</em>. An <code>align_ppm</code> becomes per-spectrum offsets under
+Preprocessing. You can also choose the JSON <em>together with</em> its workbook or
+CSV files in one go: the JSON is applied to them. The
+<a href="tutorials/index.html">tutorials</a> are built this way — a workbook, a JSON
+with every choice made, and a page that walks through them.</p>
+<p><strong>Session file</strong> — <code>coalescent_session.json</code>, written next to the results by
+<em>save</em> and by the command line (folders saved before version 1.0 call it
+<code>session.dnmr.json</code>; it loads the same way). Choosing it in the file picker
+puts the whole analysis back: the spectra (found again on disk by name and
+content, or you are asked to select them), every setting, the regions and the
+saved results. The other JSON files in a results folder, <code>all_results.json</code>
+and <code>*_results.json</code>, are exports of the numbers and cannot be reopened; the
+page says so if you choose one.</p>
+<h2 id="3-the-graphical-interface">3. The graphical interface</h2>
+<p>The left panel runs top to bottom through four steps; the step number turns
+green when it is done and the next panel opens. The stack plot on the right
+shows the coldest spectrum at the bottom, the ppm axis reversed. It rescales
+to whatever is in view, so zooming into a region makes weak signals visible.
+Scroll with two fingers (or the mouse wheel) over the stack to make the
+traces taller or shorter; the baselines stay where they are and the factor is
+shown above the plot. <em>Zoom to selected region</em> frames the selected region,
+<em>full range</em> goes back. After a fit the
+fitted lineshapes are drawn over the stack, one colour per region; <em>show fits</em>
+hides them.</p>
+<h3 id="step-1-data">Step 1 — Data</h3>
+<p>Choose a workbook, the CSV files of a series, a session file, or a
+command-line configuration. Choosing more files while a series is loaded adds
+them to it (regions are kept; refit to use them); <em>reset</em> in the header clears
+everything.</p>
+<p>Set the <strong>spectrometer frequency</strong> (MHz) and the <strong>thermocouple uncertainty</strong>,
+random (spectrum to spectrum) and systematic (a calibration offset common to
+all); defaults 0.5 K and 1.0 K. They feed the error budget, not the fit. Pick
+the <strong>units</strong> (kcal/mol and cal/mol/K, or kJ/mol and J/mol/K) at any time:
+results re-render without refitting, and saved files use the units selected
+when you save.</p>
+<p><strong>Temperatures</strong> lists what was read from the tab or file names: choose K or
+°C, edit any value, <em>Apply temperatures</em>; <em>re-read from tab names</em> starts
+over.</p>
+<h3 id="step-2-preprocessing">Step 2 — Preprocessing</h3>
+<p>There is no button to press here: the fit applies whatever is set, and the
+measured linewidths are reported under this step when it runs.</p>
+<ul>
+<li><strong>Normalise</strong> — to the tallest peak (default), to area, or not at all.</li>
+<li><strong>Baseline correct</strong> (asymmetric least squares) — off by default; leave it
+  off unless the baseline genuinely rolls. Each region fits its own linear
+  baseline anyway.</li>
+<li><strong>Manual alignment</strong> — referencing drifts with temperature. Choose a
+  spectrum, press <em>drag</em> and move it sideways on the stack, or press
+  <em>calibrate</em>, click a point of that spectrum and type the shift it should
+  have. <em>Calibration moves every spectrum by the same amount</em> applies one
+  offset to all. The offsets applied are listed, each with a reset.</li>
+<li><strong>Non-exchanging peaks → pin 1/T₂</strong> — <em>+ add a reference peak</em>, then <em>drag</em>
+  across a non-exchanging signal on the stack. Its linewidth at each
+  temperature gives the intrinsic linewidth 1/T₂ for the <code>reference</code> and
+  <code>reference_scaled</code> modes of step 3. <strong>Fill in <em>mult</em> if the signal is not a
+  singlet</strong> (d, t, …): a multiplet fitted as a single line gives a silently
+  wrong width. With two or more references their temperature dependence is
+  combined and their disagreement becomes the 1/T₂ uncertainty in the error
+  budget; one that does not track the others is flagged.</li>
+<li><strong>Signal-free window → noise weighting</strong> — <em>drag</em> across empty baseline; the
+  noise measured there weights the fit. A guess near the low-ppm end is
+  prefilled.</li>
+</ul>
+<p>After a fit, the intrinsic full widths at half maximum (Hz) measured from the
+reference at each temperature are printed here. Look at them: they should vary
+smoothly with temperature.</p>
+<h3 id="step-3-regions">Step 3 — Regions</h3>
+<p>A region is a window of the spectrum containing the exchanging signals of one
+process. Press <strong>Drag to add a region</strong> and drag across it on the stack. The
+exchanging signals inside are found automatically on the coldest spectrum that
+resolves them, with their multiplicity and J decided by a vote across the
+temperatures. Everything found is a starting value: the fit refines the shifts
+and their temperature dependence.</p>
+<p>Each region card holds:</p>
+<ul>
+<li><strong>name</strong>, <strong>from / to</strong> — the window in ppm. Editing them by hand discards
+  per-spectrum windows set by <em>auto window</em>.</li>
+<li><strong>sites</strong> — one row per exchanging signal: label, shift, <strong>mult</strong>, <strong>J / Hz</strong>,
+  population. <em>mult</em> has three states: <code>s</code> (a singlet), a pattern (<code>d</code>, <code>t</code>,
+  <code>q</code>, <code>dd</code>, <code>dt</code>, …; one J per splitting in the order written), or blank,
+  which means undetermined and is fitted as a singlet. A multiplet fitted as a
+  singlet gives a badly wrong ΔH‡ while ΔG‡ still looks plausible, so check
+  blank entries. <em>+ click to add sites</em> adds a site where you click on the
+  stack; × removes one; <em>detect J</em> re-measures the patterns of the sites you
+  have; <em>find sites</em> repeats the search.</li>
+<li><strong>auto window</strong> with its <strong>margin</strong> (ppm) — gives every spectrum its own
+  window: the two signals as they stand under slow exchange plus the margin
+  beyond each, centred on the signals of that spectrum, or on the merged
+  envelope once they have coalesced. <em>from / to</em> then show the union.</li>
+<li><strong>Populations</strong> — <code>equal</code> (symmetry-related sites; no ground-state
+  thermodynamics to report), <code>fixed</code> (the populations you type, constant with
+  temperature, which forces ΔH° = 0), <code>thermo</code> (<strong>use this for uneven
+  populations</strong>: Boltzmann populations with fitted ΔH° and ΔS°, giving the van
+  't Hoff analysis), <code>free</code> (independent populations at each temperature, a
+  diagnostic: if ln K is not linear in 1/T, two states do not describe the
+  system).</li>
+<li><strong>rigid shift per spectrum</strong> — on by default: a rigid shift of the ppm axis
+  is fitted for each spectrum, which absorbs referencing drift between
+  temperatures (see METHODS, <em>Referencing drift</em>). A configuration opened in
+  the page with <code>align_ppm</code> set turns it off, because its spectra were aligned
+  beforehand; that is the one setting that makes the page and the command
+  line agree to the last digit. Turn it off yourself after aligning by hand.</li>
+<li><strong>1/T₂</strong> — where the intrinsic linewidth comes from. <code>reference_scaled</code>
+  (default): from the reference peak at each temperature, times one fitted
+  factor. <code>reference</code>: from the reference peak exactly. <code>per_temperature</code>: one
+  free value per spectrum; the reference is not used, and spectra deep in slow
+  exchange are dropped as unidentifiable because width from exchange and width
+  from relaxation cannot be told apart there. <code>global</code>: one value for the whole
+  series. This is the most consequential setting; see METHODS.</li>
+<li><strong>Exchange</strong> — <code>classical</code>: the sites are separate signals and any J is to
+  passive partners (first-order multiplets). <code>mutual</code>: the sites are nuclei of
+  one coupled spin system that the event permutes (ring inversion, the two
+  protons of a CH₂); enter <strong>J between the sites</strong> (a starting value; the fit
+  refines it); with three sites or more, <strong>Which sites swap</strong> (<code>A-B, C-D</code>;
+  <code>A&gt;B&gt;C</code> for a cycle; blank = one cycle through all). <code>conformers</code>: the same
+  coupled nuclei at their own shifts in each of two conformers, no swap; list
+  <strong>Conformer 1 sites</strong> and <strong>Conformer 2 sites</strong> nucleus by nucleus and the
+  <strong>J in each</strong> (<code>13 | 12</code>). Populations then belong to the conformers.</li>
+<li><strong>Link group</strong> — regions given the same letter report on the same process
+  and are pooled: a joint lineshape fit with one shared ΔH‡, ΔS‡, ΔH°, ΔS°
+  across all their spectra. A region whose A/B labels run the other way is
+  detected from its populations and refitted the other way round.</li>
+<li><strong>Processes</strong> — more than one independent kinetic event in one region,
+  separated by <code>|</code>, each listing the site pairs it swaps (<code>A-B,C-D | A-C,B-D</code>).
+  Blank means one process connecting all sites.</li>
+</ul>
+<p>A region drawn after the first inherits its populations, 1/T₂ mode, link group
+and baseline order; <em>apply region 1's settings to all regions</em> copies them
+again; <em>auto window, all regions</em> runs auto window everywhere with one margin.</p>
+<p><strong>Fit all regions</strong> runs the analysis; a progress bar reports the stage.
+Afterwards, <strong>Save results to</strong> a folder of your choice (<code>~</code> is expanded)
+writes the figures, tables and a session file; the files are listed in
+section 5.</p>
+<h3 id="results">Results</h3>
+<p>A tab per region, a tab per link group, and <em>full text report</em>.</p>
+<p>A region tab shows, from the top:</p>
+<ul>
+<li><strong>Van 't Hoff</strong> cards (only when the populations are fitted): ΔH°, ΔS°,
+  ΔG°(298.15 K) for the minor site relative to the first, their correlation,
+  and an error budget.</li>
+<li><strong>Eyring</strong> boxes for the forward step: ΔG‡(298.15 K), ΔH‡, ΔS‡ with their
+  errors, and the R² of the line drawn. An <strong>error budget</strong> table lists one
+  row per source — fit statistics; scatter of the rates about the line;
+  temperature calibration; the 1/T₂ assumption (reference modes only); for a
+  link group, the disagreement between its regions — and a <strong>combined
+  (quadrature)</strong> row, which is the uncertainty to quote.</li>
+<li>The <strong>reverse step</strong> (uneven populations only), fixed by detailed balance
+  from the forward barrier and the ground-state thermodynamics.</li>
+<li>The <strong>van 't Hoff plot</strong> and the <strong>Eyring plot</strong>. Three buttons choose what
+  the line and the boxes describe: <em>lineshape fit</em> (ΔH‡, ΔS‡ fitted to every
+  spectrum at once, the primary result), <em>unweighted</em> (ordinary least squares
+  through the per-temperature rates) or <em>weighted</em> (by each rate's formal
+  error); the choice is remembered. <strong>Double-click a point to kill it</strong>, and
+  again to revive it. The line is refitted at once over the points shown and the
+  boxes follow: the lineshape fit describes the points it was made with, so as
+  soon as one is killed, revived or forced the boxes show the regression over
+  the points shown, with a note saying so. Press <em>Fit all regions</em> again and the
+  lineshape fit is rebuilt without the killed spectra; it then applies again,
+  and the killed points stay on the plot as open circles.</li>
+<li>The <strong>rate constants</strong> table. Struck-through rows are temperatures where k
+  is not identifiable (deep in slow or fast exchange, or a spectrum the model
+  cannot describe); they are excluded from the Eyring analysis and not
+  plotted. Double-click a row to use it anyway.</li>
+<li><strong>Fits at each temperature</strong>: data, fit and residual. A spectrum excluded
+  from the Eyring analysis is still fitted and drawn dotted and pale, labelled
+  <em>(excluded)</em>.</li>
+</ul>
+<figure>
+<img src="docs/gui_results.png" alt="The results card of a region with uneven populations: van 't Hoff values, Eyring values with their error budget, and the reverse step">
+<figcaption>The results card of a region with uneven populations (the synthetic example, in kJ/mol): the van 't Hoff cards, the Eyring boxes with their R², the error budget with its combined row, and the reverse step from detailed balance.</figcaption>
+</figure>
+
+<div class="figrow">
+<figure>
+<img src="docs/gui_eyring.png" alt="The Eyring plot card with the three line buttons and the per-temperature rates with error bars">
+<figcaption>The Eyring plot, with the choice of line above it. Double-click a point to kill or revive it.</figcaption>
+</figure>
+<figure>
+<img src="docs/gui_vanthoff.png" alt="The van 't Hoff plot card: ln K against 1000/T with its fitted line">
+<figcaption>The van 't Hoff plot of the same region: ln K from the populations at each temperature.</figcaption>
+</figure>
+</div>
+
+<figure>
+<img src="docs/gui_panels.png" alt="Panels of data, fit and residual at each temperature">
+<figcaption><em>Fits at each temperature</em> (the DMF example): data and fit, one panel per spectrum, each headed by the rate and the intrinsic linewidth used.</figcaption>
+</figure>
+
+<p>Warnings and notes — a residual far above the noise, temperatures set aside,
+points far off the line, a series that does not reach coalescence, a global
+fit that disagrees with the per-temperature fits — are in the <em>full text
+report</em> tab and in the saved <code>summary.txt</code>. Read them before quoting a number.</p>
+<p>A <strong>link group</strong> tab shows the same cards for the pooled fit, every region's
+rates on one Eyring plot, and a region-by-region table of how far each
+region's own rates sit from the common line.</p>
+<h3 id="step-4-figures">Step 4 — Figures</h3>
+<p>A publication stack of fitted spectra, one column per region: data in black,
+fit in red, temperatures at the left, Arial 9 pt, 600 dpi, ticks inward. One
+line per column — the region (its number in the list or its name), a colon,
+then the spectra from bottom to top as temperatures or as their numbers in the
+Temperatures table (1 = coldest):</p>
+<pre><code>1: 273, 283, 298, 303
+2: 310, 320, 345
+</code></pre>
+<p><code>#273</code> leaves that spectrum unlabelled. A line <code>T: 268, 273, …</code> puts a column
+of temperatures at the left instead of labels on the traces (<code>T, 1:</code> with one
+decimal, <code>T, 0:</code> with none). Choose the width (3.3 in for one journal column,
+6.5 in for two), a file name, press <em>make figure</em>. The figure is written to the
+results folder and previewed; double-click the preview to open the file. A
+temperature a region was not fitted at is skipped and named. The specification
+is saved with the session.</p>
+<div class="figrow">
+<figure>
+<img src="docs/dmf_stack.png" width="330" alt="Stack of seven DMF spectra from 350 to 440 K with the fitted lineshapes in red">
+<figcaption>The DMF example, one column: <code>1: 350, 370, 390, 400, 410, 420, 440</code>. Data in black, fit in red, each trace scaled to its own fitted maximum.</figcaption>
+</figure>
+<figure>
+<img src="docs/conformers_stack.png" width="330" alt="Two columns of spectra, singlets and doublets of the conformer example, with a shared temperature column">
+<figcaption>The conformer example, two regions side by side with a temperature column: <code>T: 260, 280, 300, 350</code> then <code>1: …</code> and <code>2: …</code>. The same process is seen from singlets that coalesce near 327 K and doublets that coalesce near 305 K.</figcaption>
+</figure>
+</div>
+
+<h2 id="4-command-line">4. Command line</h2>
+<pre><code class="language-bash">python3 coalescent.py fit config.json                      # full analysis -&gt; coalescent_results/
+python3 coalescent.py fit config.json --outdir out --units kJ
+python3 coalescent.py fit config.json --inspect            # list the spectra, draw the stack, stop
+python3 coalescent.py fit --example &gt; config.json          # a starter configuration
+python3 coalescent.py fit config.json --verbose            # optimiser iterations
+</code></pre>
+<p><code>python3 -m coalescent</code> is the same launcher. A command-line analysis writes
+the same <code>coalescent_session.json</code> as the interface, so its results can be
+opened and inspected in the page afterwards; and a configuration file can
+itself be chosen in the page's file picker, which sets the analysis up ready
+to fit. An <code>align_ppm</code> becomes per-spectrum offsets and switches off the
+rigid shift per spectrum, so a configuration fitted in the page gives the
+command line's numbers.</p>
+<p>The configuration is JSON (or YAML, if pyyaml is installed). A relative data
+path is looked for from the current directory, then next to the config file.</p>
+<pre><code class="language-jsonc">{
+  &quot;excel&quot;: &quot;VT_data.xlsx&quot;,             // or a folder of CSV files, a glob, or one file of a series
+  &quot;spectrometer_MHz&quot;: 400.13,
+  &quot;units&quot;: &quot;kcal&quot;,                     // &quot;kcal&quot; (default) or &quot;kJ&quot;
+  &quot;temperature&quot;: {
+    &quot;regex&quot;: &quot;(?P&lt;T&gt;-?\\d+(?:[.,]\\d+)?)&quot;,   // pulls the temperature out of the tab name
+    &quot;unit&quot;: &quot;K&quot;,                       // or &quot;C&quot;
+    &quot;map&quot;: {&quot;low temp&quot;: 233.15},       // tabs with no number in the name
+    &quot;sheets&quot;: null,                    // a list of tab names to use; null = all
+    &quot;header&quot;: null                     // rows to skip; null = detect
+  },
+  &quot;preprocess&quot;: {
+    &quot;normalise&quot;: &quot;area&quot;,               // &quot;area&quot; | &quot;max&quot; | null
+    &quot;baseline_als&quot;: false, &quot;als_lambda&quot;: 1e5, &quot;als_p&quot;: 0.001,
+    &quot;align_ppm&quot;: null,                 // align every spectrum on this peak; takes out referencing drift
+    &quot;align_search_ppm&quot;: 0.05,
+    &quot;noise_window_ppm&quot;: [0.55, 0.95],  // signal-free, for weighting
+    &quot;reference_peak_ppm&quot;: [4.50, 4.70],          // one window, or a list of windows
+    &quot;reference_multiplicity&quot;: null               // &quot;s&quot;, &quot;d&quot;, &quot;t&quot;, ... per window
+  },
+  &quot;temperature_error&quot;: {&quot;random_K&quot;: 0.5, &quot;systematic_K&quot;: 1.0},
+  &quot;r2_error_frac&quot;: null,               // size of the 1/T2 sensitivity test; default 10 %, or the references' disagreement
+  &quot;regions&quot;: [
+    {
+      &quot;name&quot;: &quot;NCH3&quot;,
+      &quot;ppm_window&quot;: [2.70, 3.30],
+      &quot;ppm_windows&quot;: null,             // {&quot;350&quot;: [lo, hi], ...} one window per temperature
+      &quot;population_model&quot;: &quot;equal&quot;,     // equal | fixed | thermo | free
+      &quot;r2_mode&quot;: &quot;per_temperature&quot;,    // per_temperature (default) | reference | reference_scaled | global
+      &quot;baseline_order&quot;: 1,             // keep at 1
+      &quot;exchange_mode&quot;: &quot;classical&quot;,    // classical | mutual | conformers
+      &quot;j_mutual&quot;: null,                // mutual: J between the sites (one number, or the upper triangle)
+      &quot;permutation&quot;: null,             // mutual, 3+ sites: e.g. [1, 0, 3, 2]
+      &quot;conformers&quot;: null,              // conformers: [[0, 1], [2, 3]] site indices of each conformer
+      &quot;j_conf&quot;: null,                  // conformers: J inside each, e.g. [13.0, 12.0]
+      &quot;exchange_template&quot;: null,       // N x N relative rates, template[i][j] for j -&gt; i; null = all pairs
+      &quot;processes&quot;: null,               // several kinetic events in one region: &quot;A-B,C-D | A-C,B-D&quot;, the pairs each one swaps
+      &quot;link&quot;: null,                    // regions given the same word are fitted together as one process (a link group)
+      &quot;ref_pair&quot;: [0, 1],              // the step the reported k refers to
+      &quot;fit_shift_offset&quot;: null,        // per-temperature rigid shift; default on unless align_ppm is set
+      &quot;fit_gaussian&quot;: true,            // one Gaussian width for the series (Voigt lines)
+      &quot;t_ref&quot;: null,                   // temperature the site shifts refer to; default: the resolved tab nearest the entered shifts
+      &quot;k_bounds&quot;: [1e-3, 1e9], &quot;r2_bounds&quot;: [0.05, 500.0],
+      &quot;sites&quot;: [
+        {&quot;label&quot;: &quot;A&quot;, &quot;shift_ppm&quot;: 3.10, &quot;fit_dshift_dT&quot;: true},
+        {&quot;label&quot;: &quot;B&quot;, &quot;shift_ppm&quot;: 2.86, &quot;fit_dshift_dT&quot;: true}
+      ]
+    }
+  ]
+}
+</code></pre>
+<p>Site keys: <code>shift_ppm</code> (slow-exchange shift, refined unless <code>fit_shift:
+false</code>), <code>fit_dshift_dT</code> (fit a linear temperature dependence), <code>dshift_dT</code>
+(its starting value, ppm/K), <code>population</code> (for <code>fixed</code>), <code>multiplicity</code>,
+<code>couplings</code> (one J per splitting; without <code>multiplicity</code>, the flat list of
+splittings), <code>r2_scale</code> (relative intrinsic linewidth of that site).</p>
+<p>Manual offsets and killed or forced temperatures are available in the
+graphical interface only (a session file carries them). Link groups (<code>link</code>)
+and several processes in one region (<code>processes</code>) work in both; the command
+line writes a link group's figures and <code>group_&lt;name&gt;_results.json</code> and puts
+the group into the session it saves. The graphical interface normalises to
+the tallest peak and uses <code>reference_scaled</code> by default; the command line's
+defaults are <code>area</code> and <code>per_temperature</code>.</p>
+<h2 id="5-output-files">5. Output files</h2>
+<p>Per region, with the region's name as prefix:</p>
+<table>
+<thead>
+<tr>
+<th>file</th>
+<th>content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>*_fits.png</code></td>
+<td>data, fit and residual at every temperature</td>
+</tr>
+<tr>
+<td><code>*_eyring.png</code>, <code>*_free_energy.png</code></td>
+<td>Eyring plot; ΔG‡(T) against T</td>
+</tr>
+<tr>
+<td><code>*_vanthoff.png</code>, <code>*_populations.png</code></td>
+<td>ln K against 1/T; populations against T (populations fitted)</td>
+</tr>
+<tr>
+<td><code>*_rates.csv</code></td>
+<td>T, k, its error, ΔG‡(T), rmse, whether the temperature entered the Eyring analysis</td>
+</tr>
+<tr>
+<td><code>*_results.json</code></td>
+<td>everything: parameters, covariances, per-temperature rates, diagnostics, the error budget (its combined row is what the figures quote), the values of the line the page showed, the units they are in</td>
+</tr>
+</tbody>
+</table>
+<div class="figrow">
+<figure>
+<img src="docs/dmf_eyring.png" width="400" alt="Eyring plot of ln(k/T) against 1000/T for the DMF example">
+<figcaption><code>*_eyring.png</code>: ln(k/T) against 1/T with the line of the global fit. The figure quotes the <em>combined</em> uncertainty from the error budget, here ±0.67 kcal/mol on ΔH‡ against a formal ±0.03: the 1/T₂ assumption dominates, since this region takes its linewidth from a reference peak.</figcaption>
+</figure>
+<figure>
+<img src="docs/dmf_free_energy.png" width="400" alt="Free energy of activation against temperature for the DMF example">
+<figcaption><code>*_free_energy.png</code>: ΔG‡(T) from each temperature's own rate, with the line of the fit.</figcaption>
+</figure>
+</div>
+
+<figure>
+<img src="docs/dmf_fits.png" alt="Grid of ten panels, one per temperature, each showing data, fit and residual">
+<figcaption><code>*_fits.png</code>: data, fit and residual at every temperature, with the rate and the intrinsic linewidth used in each panel. The residual is the first thing to look at when a number surprises you.</figcaption>
+</figure>
+
+<div class="figrow">
+<figure>
+<img src="docs/synthetic_vanthoff.png" width="400" alt="van 't Hoff plot of ln K against 1000/T">
+<figcaption><code>*_vanthoff.png</code> (populations fitted): ln K against 1/T, from the synthetic example whose populations shift with temperature.</figcaption>
+</figure>
+<figure>
+<img src="docs/synthetic_populations.png" width="400" alt="Populations of the two sites against temperature">
+<figcaption><code>*_populations.png</code>: the populations of the two sites at each temperature and the Boltzmann curves of the fitted ΔH° and ΔS°.</figcaption>
+</figure>
+</div>
+
+<p>Plus <code>summary.txt</code> (the text report of every region, with the warnings and the error budget),
+<code>all_results.json</code>, <code>stack.png</code> (command line), <code>group_*</code> figures for link
+groups, <code>figure_stack.png</code> or the name you chose (step 4), and
+<code>coalescent_session.json</code>, which reopens the analysis in the interface. JSON
+carries a <code>units</code> block and the CSV header names the units, so no file is
+ambiguous.</p>
+<h2 id="6-reading-the-results">6. Reading the results</h2>
+<ul>
+<li><strong>Quote ΔG‡ at the temperature the report marks "best-determined"</strong>, the
+  minimum-variance point near the middle of your range. ΔG‡(298.15 K) is also
+  given and flagged when 298 K is outside the measured range.</li>
+<li>ΔH‡ and ΔS‡ are almost always more than 0.99 correlated: the Eyring
+  intercept is an extrapolation to 1/T = 0. Quote them together with their
+  covariance, or not at all; a ΔS‡ that looks mechanistically interesting is
+  often the ΔH‡ error in disguise. A high correlation is not a bad fit.</li>
+<li>The uncertainty to quote is the <strong>combined</strong> row of the error budget, not
+  the formal fit error, which is usually the smallest term.</li>
+<li>Checks the report prints: the residual of every spectrum against its noise
+  (a fit that describes the data gives about 1; above about 3 the <em>model</em> is
+  wrong, usually a multiplet fitted as a singlet); the χ² of the global fit
+  against that of the independent per-temperature fits (about 1 when the
+  rates are consistent with one Eyring line; a warning appears above 1.2); the
+  regression through the rates as a cross-check of the global fit; and points
+  far off the Eyring line, which are reported, never silently dropped — a
+  stray point can be a bad spectrum, a mis-recorded temperature or a real
+  change of mechanism.</li>
+</ul>
+<h2 id="7-test-data">7. Test data</h2>
+<p><code>examples/</code> holds generators for synthetic workbooks with known answers and a
+config for each. <code>python examples/make_dmf.py</code> writes
+<code>examples/DMF_rotation_VT.xlsx</code>, and so on; load a workbook in the graphical
+interface or run its config on the command line.</p>
+<table>
+<thead>
+<tr>
+<th>workbook</th>
+<th>what it tests</th>
+<th>settings</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>DMF_rotation_VT.xlsx</code></td>
+<td>restricted amide rotation of DMF: two equal N-methyl singlets, 350–440 K, coalescence near 408 K; noise, baseline roll, phase error, referencing drift</td>
+<td>window 2.78–3.08 ppm, reference peak 7.88–8.02 ppm (formyl CH), noise 5.5–7.0 ppm, populations <code>equal</code>, 1/T₂ <code>reference_scaled</code></td>
+</tr>
+<tr>
+<td><code>Conformers_VT.xlsx</code></td>
+<td>one process seen from two signal pairs that coalesce 22 K apart: singlets at 4.2/3.6 ppm and doublets (J = 6.8 Hz) at 1.4/1.3 ppm; both regions must agree</td>
+<td>reference peak −0.06–0.06 ppm (TMS), noise 5.6–6.8 ppm</td>
+</tr>
+<tr>
+<td><code>VT_synthetic.xlsx</code></td>
+<td>equal singlets, and coupled doublets whose populations shift with temperature (van 't Hoff path)</td>
+<td><code>config_synthetic.json</code>, <code>--units kJ</code></td>
+</tr>
+<tr>
+<td><code>MutualExchange_VT.xlsx</code></td>
+<td>an AB pair in mutual exchange plus two singlets driven by the same rate; <code>tests/test_mutual_roundtrip.py</code></td>
+<td>Exchange <code>mutual</code>, J = 12.5 Hz</td>
+</tr>
+<tr>
+<td><code>ConformersCoupled_VT.xlsx</code>, <code>TwoProcess_VT.xlsx</code>, <code>VantHoff_VT.xlsx</code></td>
+<td>the conformers engine; two processes in one region; uneven populations</td>
+<td>graphical interface</td>
+</tr>
+</tbody>
+</table>
+<p>Results of the first three, from <code>python examples/run_examples.py</code>
+(global lineshape fit; full tables in <a href="benchmarks.html">examples/BENCHMARKS.md</a>):</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>ΔH‡</th>
+<th>ΔS‡</th>
+<th>ΔG‡(298.15 K)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DMF, true</td>
+<td>20.79 kcal/mol</td>
+<td>0.48 cal/mol/K</td>
+<td>20.65 kcal/mol</td>
+</tr>
+<tr>
+<td>DMF, fitted</td>
+<td>20.74 ± 0.03</td>
+<td>0.36 ± 0.07</td>
+<td>20.64 ± 0.01</td>
+</tr>
+<tr>
+<td>conformers, true</td>
+<td>15.50</td>
+<td>1.00</td>
+<td>15.20</td>
+</tr>
+<tr>
+<td>conformers, singlets</td>
+<td>15.46 ± 0.03</td>
+<td>0.86 ± 0.10</td>
+<td>15.20 ± 0.002</td>
+</tr>
+<tr>
+<td>conformers, doublets</td>
+<td>15.43 ± 0.02</td>
+<td>0.78 ± 0.06</td>
+<td>15.20 ± 0.001</td>
+</tr>
+<tr>
+<td>synthetic A, true</td>
+<td>52.0 kJ/mol</td>
+<td>−15.0 J/mol/K</td>
+<td>56.47 kJ/mol</td>
+</tr>
+<tr>
+<td>synthetic A, fitted</td>
+<td>51.7 ± 1.3</td>
+<td>−16.9 ± 4.4</td>
+<td>56.68 ± 0.10</td>
+</tr>
+<tr>
+<td>synthetic B, true</td>
+<td>64.0</td>
+<td>10.0</td>
+<td>61.02</td>
+</tr>
+<tr>
+<td>synthetic B, fitted</td>
+<td>61.9 ± 1.0</td>
+<td>3.2 ± 3.4</td>
+<td>60.90 ± 0.09</td>
+</tr>
+<tr>
+<td>synthetic B ground state, true</td>
+<td>5.0</td>
+<td>10.0</td>
+<td>2.02</td>
+</tr>
+<tr>
+<td>synthetic B ground state, fitted</td>
+<td>4.99 ± 0.33</td>
+<td>10.0 ± 1.0</td>
+<td>2.00 ± 0.04</td>
+</tr>
+</tbody>
+</table>
+<p>Synthetic B's ΔH‡ lands about 2σ from the truth along the ΔH‡/ΔS‡ correlation
+while ΔG‡ is right: this is the method's real resolution, and why ΔG‡ at the
+best-determined temperature is the number to quote.</p>
+<p>The engine self-tests are <code>python tests/validate.py</code> (classical engine against
+analytic limits and a time-domain propagation) and
+<code>python tests/validate_liouville.py</code> (density-matrix engine against the
+classical one, closed forms and an independent full Kronecker build).
+<code>python tests/check_page_vs_files.py</code> drives the page in headless Chrome
+through the examples and compares every box and every error-budget row it
+shows with the files save writes, as fitted, after the thermocouple inputs
+change, with each Eyring line chosen and with points killed; and the page's
+save with the command line's results.</p>
+<h2 id="8-limits-and-notes">8. Limits and notes</h2>
+<ul>
+<li>Classical multiplets are first order: couplings to passive partners whose
+  spin state survives the event. Strong coupling and coupling between
+  exchanging nuclei need the <code>mutual</code> or <code>conformers</code> engine, whose cost grows
+  quickly with the number of coupled spins (a 6-spin system takes about
+  20 minutes per fit).</li>
+<li>Mutual exchange assumes equal populations; the conformers engine handles two
+  conformers.</li>
+<li>Where the window edges go is your choice. There is no window optimiser, on
+  purpose (METHODS, <em>Windows</em>).</li>
+<li>Publication figures use Arial; on a system without it matplotlib falls back
+  to its default font with a warning.</li>
+<li>Opening a figure from the page and finding a session's spectra again use
+  the operating system's own tools (Spotlight on macOS); elsewhere the folder
+  recorded at save time is used, or you are asked to select the files.</li>
+</ul>
+<h2 id="9-troubleshooting">9. Troubleshooting</h2>
+<ul>
+<li><em>Port in use</em>: <code>--port</code>, or <code>--stop</code> an old copy.</li>
+<li><em>Red banner about old source files</em>: quit the server and relaunch.</li>
+<li><em>"too few temperatures left"</em>: revive a killed point (double-click) or
+  record more temperatures around coalescence.</li>
+<li><em>A residual many times the noise</em>: a multiplet fitted as a singlet, a peak
+  in the window that is not part of the exchange, or a clipped window.</li>
+<li><em>Intrinsic linewidths that jump from one temperature to the next</em>: the
+  reference peak is a multiplet (set <em>mult</em>), too weak, or itself exchanging;
+  or shimming differs between spectra, in which case use <code>per_temperature</code>.</li>
+<li><em>Fits much slower than expected</em>: the package caps the BLAS thread count at
+  one, which is right for these small problems; if you set
+  <code>OPENBLAS_NUM_THREADS</code> yourself, unset it.</li>
+<li><em>Session loads but the spectra are not found</em>: select the original files in
+  the file picker; the session then finishes loading.</li>
+<li><em>"… is a results export" when opening a JSON file</em>: <code>all_results.json</code> and
+  <code>*_results.json</code> hold numbers only. Open <code>coalescent_session.json</code> from the
+  same folder (<code>session.dnmr.json</code> in folders saved before version 1.0).</li>
+</ul>
+<h2 id="10-citing">10. Citing</h2>
+<p>See <a href="https://github.com/masson-group-ohiouniversity/Coalescent/blob/main/CITATION.cff">CITATION.cff</a>. Coalescent is released under the MIT
+license; the bundled Plotly library is MIT-licensed by Plotly, Inc.</p>
+<footer>Coalescent 1.0.0. Generated from <code>MANUAL.md</code> by <code>tools/build_docs.py</code>.</footer>
+</main>
+</div>
+</body>
+</html>

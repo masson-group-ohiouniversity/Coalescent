@@ -1,0 +1,360 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coalescent — Tutorial 1 — Two singlets, one barrier</title>
+<style>
+:root{--bg:#f7f7f5;--panel:#fff;--ink:#1c1c1a;--muted:#6b6b66;--line:#e2e2dd;
+  --accent:#a4243b;--blue:#2f5d8a;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--font)}
+.top{position:sticky;top:0;z-index:5;display:flex;gap:14px;align-items:center;
+  padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+.top b{font-size:15px}
+.top a{color:var(--muted);text-decoration:none;font-size:13px;padding:3px 8px;border-radius:6px}
+.top a:hover{background:var(--bg);color:var(--ink)}
+.top a.on{color:var(--ink);font-weight:600}
+.top .sp{flex:1}
+.wrap{display:grid;grid-template-columns:230px minmax(0,1fr);gap:36px;
+  max-width:1700px;margin:0 auto;padding:24px 28px 80px}
+nav.toc{position:sticky;top:58px;align-self:start;max-height:calc(100vh - 70px);
+  overflow:auto;font-size:13px;padding-right:8px}
+nav.toc ul{list-style:none;margin:0;padding:0}
+nav.toc ul ul{padding-left:12px;margin:2px 0 6px}
+nav.toc li{margin:3px 0}
+nav.toc a{color:var(--muted);text-decoration:none}
+nav.toc a:hover{color:var(--ink)}
+main{min-width:0}
+h1,h2,h3,h4{scroll-margin-top:64px}
+h1{font-size:26px;letter-spacing:-.01em;margin:0 0 18px}
+h2{font-size:20px;margin:40px 0 10px;padding-top:6px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:26px 0 8px}
+h4{font-size:14px;margin:18px 0 6px}
+a{color:var(--blue)}
+code{font:13px/1.4 var(--mono);background:#ececea;border-radius:4px;padding:1px 4px}
+pre{background:#1c1c1a;color:#f3f3f0;padding:12px 14px;border-radius:8px;overflow:auto;
+  font:12.5px/1.5 var(--mono)}
+pre code{background:none;color:inherit;padding:0;font-size:inherit}
+table{border-collapse:collapse;margin:10px 0 18px;font-size:13.5px;display:block;overflow:auto;max-width:100%}
+th,td{border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top;background:var(--panel)}
+th{background:#efefec;font-weight:600}
+ul,ol{padding-left:22px}
+li{margin:4px 0}
+li>ul,li>ol{margin-top:4px}
+figure{margin:22px 0;max-width:100%}
+figure img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:#fff}
+figure img.natural{display:block}
+figcaption{font-size:13px;color:var(--muted);margin-top:7px;line-height:1.45}
+.figrow{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;max-width:100%}
+.figrow figure{flex:1 1 260px;margin:12px 0}
+footer{margin-top:50px;font-size:12px;color:var(--muted)}
+@media (max-width:900px){.wrap{grid-template-columns:1fr;gap:14px}
+  nav.toc{position:static;max-height:none;border-bottom:1px solid var(--line);padding-bottom:10px}}
+@media print{.top,nav.toc{display:none}.wrap{display:block;padding:0}pre{color:#000;background:#f2f2f2}}
+</style>
+</head>
+<body>
+<div class="top"><b>Coalescent</b><a href="../manual.html">Manual</a><a href="../methods.html">Methods</a><a href="../benchmarks.html">Benchmarks</a><a href="../tutorials/index.html" class=on>Tutorials</a><span class="sp"></span><a href="../index.html" title="the application, when this page is served by it">app</a><a href="https://github.com/masson-group-ohiouniversity/Coalescent">GitHub</a></div>
+<div class="wrap">
+<nav class="toc"><div class="toc">
+<ul>
+<li><a href="#the-system">The system</a></li>
+<li><a href="#step-1-look-at-the-data-first">Step 1 — Look at the data first</a></li>
+<li><a href="#step-2-apply-the-configuration">Step 2 — Apply the configuration</a><ul>
+<li><a href="#preprocessing">Preprocessing</a></li>
+<li><a href="#regions">Regions</a></li>
+</ul>
+</li>
+<li><a href="#step-3-fit">Step 3 — Fit</a></li>
+<li><a href="#step-4-read-the-result">Step 4 — Read the result</a></li>
+<li><a href="#step-5-save">Step 5 — Save</a></li>
+<li><a href="#step-6-a-figure-for-the-paper">Step 6 — A figure for the paper</a></li>
+<li><a href="#the-same-from-the-command-line">The same from the command line</a></li>
+<li><a href="#what-to-try-next">What to try next</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="tutorial-1-two-singlets-one-barrier">Tutorial 1 — Two singlets, one barrier</h1>
+<p>The whole workflow on the classic case: the restricted rotation of
+N,N-dimethylformamide (DMF), seen through its two N-methyl singlets. You will
+load a workbook of ten variable-temperature spectra, apply a configuration in
+which every choice has been made, press <em>Fit all regions</em>, and read ΔG‡, ΔH‡
+and ΔS‡ with their error budget. Each choice is explained as it comes. About
+ten minutes; the fit itself takes well under a minute.</p>
+<p><strong>Files</strong> (in the <code>tutorials</code> folder of Coalescent, or download them here):
+<a href="tutorial_01.xlsx">tutorial_01.xlsx</a>, the spectra, one sheet per temperature;
+<a href="tutorial_01.json">tutorial_01.json</a>, the configuration. The spectra are
+synthetic, made with known values, so you can check the result at the end.</p>
+<h2 id="the-system">The system</h2>
+<p>Rotation about the amide C–N bond of DMF exchanges the two N-methyl groups.
+The two rotamers are the same molecule, so the populations are exactly 1:1,
+and the two N-CH₃ singlets at 2.97 and 2.88 ppm (36 Hz apart at 400.13 MHz)
+broaden, merge near 408 K and sharpen into one line. The formyl CH at 7.95 ppm
+does not exchange: it stays sharp at every temperature and serves as the
+reference for the intrinsic linewidth. The workbook also carries residual DMSO
+at 2.50 ppm, a broad water line near 3.33 ppm, noise, a little baseline roll
+and a small referencing drift from spectrum to spectrum, as a real series
+would.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>ΔH‡</th>
+<th>ΔS‡</th>
+<th>ΔG‡(298.15 K)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>true values the spectra were made with</td>
+<td>20.79 kcal/mol (87.0 kJ/mol)</td>
+<td>0.48 cal/mol/K (2.0 J/mol/K)</td>
+<td>20.65 kcal/mol (86.40 kJ/mol)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="step-1-look-at-the-data-first">Step 1 — Look at the data first</h2>
+<p>Start the program (<code>python3 coalescent.py</code>; the page opens in your browser).
+Under <strong>1 Data</strong>, choose <code>tutorial_01.xlsx</code> with the file picker. The chip in
+the header reads <em>tutorial_01.xlsx — 10 temperatures</em> and the stack appears:
+coldest spectrum at the bottom, hottest at the top, ppm decreasing to the
+right as on a spectrometer.</p>
+<figure>
+<img src="img/t01_02_loaded.png" alt="The page after loading the workbook: the Data step with the temperature table on the left, the stack of ten spectra on the right">
+<figcaption>The workbook alone. The temperatures were read from the sheet names (350 K, 360 K, …) and listed under <em>Temperatures (10)</em>; the stack shows the two N-methyl singlets near 2.9 ppm merging with temperature, the formyl singlet at 7.95 ppm that never changes, water near 3.3 ppm and DMSO at 2.5 ppm.</figcaption>
+</figure>
+
+<p>Things to check at this stage, on any data set:</p>
+<ul>
+<li><strong>Temperatures.</strong> Open <em>Temperatures (10)</em>: each sheet and the temperature
+  read from its name. If a name does not carry the temperature, type it; if
+  the names are in °C, switch <em>Units</em> to °C and press <em>re-read from tab
+  names</em>; press <em>Apply temperatures</em> after any change.</li>
+<li><strong>Spectrometer (MHz).</strong> 400.13 here. It converts ppm to Hz, so a wrong value
+  shifts every rate.</li>
+<li><strong>Thermocouple uncertainty.</strong> Random (spectrum to spectrum) 0.5 K and
+  systematic (one offset for the whole series) 1.0 K are the defaults. They
+  do not enter the fit; they enter the error budget at the end.</li>
+<li><strong>Units.</strong> kcal/mol and cal/mol/K, or kJ/mol and J/mol/K; you can switch at
+  any time, results re-render.</li>
+<li><strong>The stack.</strong> Scroll with two fingers (or the mouse wheel) over it to make
+  the traces taller or shorter; the spacing stays. Drag on the ppm axis to
+  zoom, double-click to come back.</li>
+</ul>
+<h2 id="step-2-apply-the-configuration">Step 2 — Apply the configuration</h2>
+<p>Choose <code>tutorial_01.json</code> with the same file picker. (If you have moved the
+three files out of the Coalescent folder, choose the JSON <em>together with</em> the
+workbook, in one selection: the configuration is then applied to it.) A
+message says <em>Set up from tutorial_01.json: 1 region and the settings
+applied. Press Fit all regions.</em> Before pressing it, see what the
+configuration filled in.</p>
+<h3 id="preprocessing">Preprocessing</h3>
+<figure>
+<img src="img/t01_03_preprocessing.png" alt="The Preprocessing step filled in by the configuration" style="width:300px" class="natural">
+<figcaption><strong>2 Preprocessing</strong> after the configuration: normalisation to the tallest peak, one alignment offset per spectrum, the formyl CH as reference peak for 1/T₂, and the signal-free window for the noise.</figcaption>
+</figure>
+
+<ul>
+<li><strong>Normalise: to tallest peak.</strong> Each spectrum is scaled to its highest
+  point, so spectra recorded with different gains are comparable. (The fit
+  has its own amplitude per spectrum anyway; this is for the display and the
+  noise estimate.)</li>
+<li><strong>Baseline correct</strong> is left off. The region fit carries its own straight
+  baseline for every spectrum; the global correction is for baselines that
+  roll across the whole spectrum.</li>
+<li><strong>Manual alignment.</strong> The configuration asked for every spectrum to be
+  aligned on the formyl CH at 7.95 ppm (<code>align_ppm</code>), and the result is the
+  list of offsets, +0.0010 ppm for 350 K down to −0.0003 for 380 K: the
+  referencing drift between spectra, now removed. With your own data you
+  would do this with <em>drag</em> or <em>calibrate</em> on one spectrum at a time, or let
+  the fit absorb the drift (see the region's <em>rigid shift per spectrum</em>
+  below); <em>reset all</em> undoes it.</li>
+<li><strong>Non-exchanging peaks → pin 1/T₂.</strong> The window 7.88–8.02 ppm holds the
+  formyl singlet. Its width at each temperature is the intrinsic linewidth
+  1/T₂ (relaxation, field inhomogeneity, unresolved couplings) that the
+  exchange broadening sits on top of. The line below the window reports it
+  as a full width at half maximum, 0.67 to 0.83 Hz across the series (1/T₂ =
+  π × FWHM, 2.1 to 2.6 s⁻¹). Without a reference the fit has to separate the
+  intrinsic width from the exchange width on its own, which it can do only
+  where exchange is slow.</li>
+<li><strong>Signal-free window → noise weighting.</strong> 5.50–7.00 ppm has no signal.
+  The noise measured there weights each spectrum in the fit and lets the
+  program tell a good fit from a bad one (the misfit figures in the report).</li>
+</ul>
+<h3 id="regions">Regions</h3>
+<figure>
+<img src="img/t01_04_region.png" alt="The Regions step with the single region NCH3 rotation" style="width:300px" class="natural">
+<figcaption><strong>3 Regions</strong>: one region, <em>NCH3 rotation</em>, from 2.78 to 3.08 ppm, with its two sites, equal populations and the intrinsic linewidth taken from the reference peak.</figcaption>
+</figure>
+
+<p>A region is a window of the spectrum that one exchange process explains. This
+one is 2.78–3.08 ppm, wide enough to hold both singlets with their feet at the
+coldest temperature and the coalesced line at the hottest, and nothing else.
+In the stack it is shaded, with a dotted line at each site; press <em>zoom to
+selected region</em> to see it closely.</p>
+<figure>
+<img src="img/t01_05_zoom.png" alt="The stack zoomed to the region 2.735 to 3.125 ppm, the two singlets merging with temperature">
+<figcaption>The region, zoomed. The two singlets are sharp at 350 K, merge into one broad hump near 410 K and sharpen into one line by 440 K. <em>full range</em> brings the whole spectrum back.</figcaption>
+</figure>
+
+<ul>
+<li><strong>Sites.</strong> A at 2.97 ppm and B at 2.88 ppm, singlets (<em>mult</em> blank, no
+  J), population 1 each. The shifts are where the lines sit at the coldest
+  temperature; the fit refines them. On your own data <em>find sites</em> proposes
+  them from the coldest spectrum and <em>detect J</em> looks for a splitting.</li>
+<li><strong>Populations: equal.</strong> The two rotamers are symmetry-related, so
+  <em>equal</em> is the physics, not a convenience. For unequal populations, see
+  tutorial 4.</li>
+<li><strong>1/T₂: reference_scaled.</strong> The intrinsic width of each spectrum is the
+  reference peak's width times one factor fitted for the whole series: the
+  methyl protons may relax a little differently from the formyl proton, and
+  one factor absorbs that.</li>
+<li><strong>rigid shift per spectrum</strong> is off: the alignment above already took the
+  referencing drift out. Without an alignment peak, leave it on, and the fit
+  allows every spectrum its own small shift.</li>
+<li><strong>Exchange: classical (passive J)</strong>, the ordinary case; <em>Link group</em> and
+  <em>Processes</em> are blank: one region, one process (tutorials 3 and 6).</li>
+</ul>
+<h2 id="step-3-fit">Step 3 — Fit</h2>
+<p>Press <strong>Fit all regions</strong>. A progress bar runs through the per-temperature
+fits and then the global fit; the status reads <em>Fit complete</em> and the stack
+shows the fitted lineshape in red over every spectrum.</p>
+<figure>
+<img src="img/t01_06_fitted.png" alt="The stack after the fit, the red fitted lineshapes over the black spectra">
+<figcaption>After the fit: data in black, fit in red, at every temperature. The page scrolls down to the results.</figcaption>
+</figure>
+
+<p>What happened: first every spectrum was fitted on its own, which gives a rate
+constant at each temperature where it is determined; then all ten spectra
+were fitted at once with one ΔH‡ and one ΔS‡ shared by the whole series, each
+spectrum keeping its own amplitude, baseline and shift offsets. The numbers
+you read are from that global fit; the per-temperature rates are the points
+on the Eyring plot.</p>
+<h2 id="step-4-read-the-result">Step 4 — Read the result</h2>
+<figure>
+<img src="img/t01_08_results.png" alt="The results card: the four boxes and the error budget">
+<figcaption>The results card of the region. The boxes carry the formal fit errors; the error budget below them is what to quote.</figcaption>
+</figure>
+
+<table>
+<thead>
+<tr>
+<th></th>
+<th>ΔH‡ (kcal/mol)</th>
+<th>ΔS‡ (cal/mol/K)</th>
+<th>ΔG‡(298.15 K) (kcal/mol)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>true</td>
+<td>20.79</td>
+<td>0.48</td>
+<td>20.65</td>
+</tr>
+<tr>
+<td>fitted, formal error</td>
+<td>20.74 ± 0.03</td>
+<td>0.36 ± 0.07</td>
+<td>20.64 ± 0.01</td>
+</tr>
+<tr>
+<td>fitted, combined error</td>
+<td>20.74 ± 0.67</td>
+<td>0.36 ± 1.60</td>
+<td>20.64 ± 0.19</td>
+</tr>
+</tbody>
+</table>
+<p>ΔG‡ is right to 0.01 kcal/mol. ΔH‡ is 0.05 low and ΔS‡ 0.12 low, and they
+miss together: the two are almost perfectly correlated (the Eyring intercept
+is an extrapolation to infinite temperature), so an error in one is
+compensated by the other and ΔG‡ near the measured range is left untouched.
+This is why ΔG‡ is the robust number from a lineshape analysis and ΔH‡ and
+ΔS‡ are to be quoted together, with their uncertainties.</p>
+<p><strong>The error budget</strong> lists what the uncertainty is made of, one row per
+source, and combines them in quadrature in the last row:</p>
+<ul>
+<li><em>fit statistics</em> — the formal error of the global fit, ±0.03 kcal/mol on
+  ΔH‡. Alone it would overstate the precision twenty-fold.</li>
+<li><em>scatter of the rates about the line</em> — how far the per-temperature rates
+  scatter about the Eyring line beyond what their own errors explain; here
+  none (σ_sys = 0).</li>
+<li><em>temperature calibration</em> — the thermocouple errors from step 1,
+  propagated through the line. A systematic offset of 1 K moves ΔS‡
+  directly.</li>
+<li><em>1/T₂ assumption</em> — the linewidth was imposed from the formyl peak; this
+  row is how much the result moves if that width is 10 % off. It dominates
+  here, as it usually does when 1/T₂ comes from a reference: the exchange
+  broadening at the cold end is small, and a tenth of the intrinsic width
+  taken from it or added to it tilts the Eyring line.</li>
+<li><em>combined (quadrature)</em> — the uncertainty to quote: ΔH‡ = 20.74 ±
+  0.67 kcal/mol, ΔS‡ = 0.4 ± 1.6 cal/mol/K, ΔG‡(298 K) = 20.64 ±
+  0.19 kcal/mol. The saved figures and the text report quote these same
+  numbers.</li>
+</ul>
+<figure>
+<img src="img/t01_09_eyring.png" alt="The Eyring plot: ln(k/T) against 1000/T with the line of the global fit">
+<figcaption>The Eyring plot. Points are the rates fitted temperature by temperature with their error bars, largest at the ends where exchange is slowest and fastest; the line is the global fit. The three buttons draw the global fit's line or a regression through the points instead; double-clicking a point removes it and refits the line (tutorial 7).</figcaption>
+</figure>
+
+<figure>
+<img src="img/t01_10_panels.png" alt="Fits at each temperature: one panel per spectrum, data in black, fit in red">
+<figcaption>Fits at each temperature, data in black and fit in red. Look at these before quoting anything: a structured residual (a shoulder the fit cannot follow, a line that is too narrow) means the model is wrong, usually a multiplet treated as a singlet or an impurity inside the window.</figcaption>
+</figure>
+
+<p>The <em>text report</em> tab holds the full report, with the intrinsic linewidths,
+the misfit of every spectrum, the consistency checks and the warnings; read
+it before quoting a number.</p>
+<h2 id="step-5-save">Step 5 — Save</h2>
+<p>Under <strong>3 Regions</strong>, below <em>Fit complete</em>, type a folder in <em>Save results
+to</em> (the default is <code>~/Coalescent_results</code>) and press <strong>save</strong>.</p>
+<figure>
+<img src="img/t01_11_saved.png" alt="The Regions step after the save, the save row and its confirmation" style="width:300px" class="natural">
+<figcaption>The save row after the fit; the message below it lists what was written.</figcaption>
+</figure>
+
+<p>Eight files are written. <code>NCH3_rotation_eyring.png</code> and
+<code>NCH3_rotation_free_energy.png</code> are the publication figures, quoting the
+combined uncertainty; <code>NCH3_rotation_fits.png</code> the panels above;
+<code>NCH3_rotation_rates.csv</code> the rate at each temperature with its error and
+ΔG‡(T); <code>NCH3_rotation_results.json</code> and <code>all_results.json</code> every number,
+including the error budget; <code>summary.txt</code> the text report; and
+<code>coalescent_session.json</code>, which reopens this analysis exactly as it is now:
+choose it in the file picker.</p>
+<h2 id="step-6-a-figure-for-the-paper">Step 6 — A figure for the paper</h2>
+<p>Under <strong>4 Figures</strong>, type which spectra to show, bottom to top, as one line
+per region: <code>1: 350, 390, 400, 410, 420, 440</code>, press <em>make figure</em>, and a
+stack of those six fitted spectra is written as <code>figure_stack.png</code> to the
+results folder, 3.3 inches wide for a single column.</p>
+<figure>
+<img src="img/t01_12_figure.png" alt="The Figures step with the preview of the stack" style="width:300px" class="natural">
+<figcaption>The publication stack: the chosen temperatures, data in black, fit in red, one column.</figcaption>
+</figure>
+
+<h2 id="the-same-from-the-command-line">The same from the command line</h2>
+<pre><code class="language-bash">python3 coalescent.py fit tutorials/tutorial_01.json
+</code></pre>
+<p>prints the report, writes the same files to <code>coalescent_results/</code> and gives
+the same numbers to the last digit: the page and the command line run the
+same code on the same configuration.</p>
+<h2 id="what-to-try-next">What to try next</h2>
+<ul>
+<li>Press <em>reset all</em> under Manual alignment and refit: the referencing drift
+  is now inside the data. Tick <em>rigid shift per spectrum</em> and refit again.</li>
+<li>Switch 1/T₂ to <em>per_temperature</em> and refit: the intrinsic width is now a
+  free parameter at each temperature. Compare the error budget.</li>
+<li>Narrow the region to 2.84–3.01 ppm and refit: the feet of the lines are
+  cut off at the cold end.</li>
+</ul>
+<p>Tutorial 2 takes these up one by one.</p>
+<footer>Coalescent 1.0.0. Generated from <code>tutorials/tutorial_01.md</code> by <code>tools/build_docs.py</code>.</footer>
+</main>
+</div>
+</body>
+</html>

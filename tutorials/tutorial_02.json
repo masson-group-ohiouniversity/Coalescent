@@ -1,0 +1,39 @@
+{
+  "excel": "tutorial_02.xlsx",
+  "spectrometer_MHz": 400.13,
+  "temperature": {
+    "regex": "(?P<T>-?\\d+(?:\\.\\d+)?)",
+    "unit": "K"
+  },
+  "preprocess": {
+    "normalise": "max"
+  },
+  "temperature_error": {
+    "random_K": 0.5,
+    "systematic_K": 1.0
+  },
+  "regions": [
+    {
+      "name": "NCH3 rotation",
+      "ppm_window": [
+        2.78,
+        3.08
+      ],
+      "population_model": "equal",
+      "r2_mode": "per_temperature",
+      "baseline_order": 1,
+      "sites": [
+        {
+          "label": "A",
+          "shift_ppm": 2.97,
+          "fit_dshift_dT": true
+        },
+        {
+          "label": "B",
+          "shift_ppm": 2.88,
+          "fit_dshift_dT": true
+        }
+      ]
+    }
+  ]
+}

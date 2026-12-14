@@ -1,0 +1,78 @@
+{
+  "excel": "tutorial_07.xlsx",
+  "spectrometer_MHz": 400.13,
+  "temperature": {
+    "regex": "(?P<T>-?\\d+(?:\\.\\d+)?)",
+    "unit": "K"
+  },
+  "units": "kcal",
+  "preprocess": {
+    "normalise": "max",
+    "align_ppm": 0.0,
+    "align_search_ppm": 0.05,
+    "reference_peak_ppm": [
+      -0.06,
+      0.06
+    ],
+    "noise_window_ppm": [
+      5.6,
+      6.8
+    ]
+  },
+  "temperature_error": {
+    "random_K": 0.5,
+    "systematic_K": 1.0
+  },
+  "regions": [
+    {
+      "name": "singlets 4.2-3.6",
+      "ppm_window": [
+        3.4,
+        4.4
+      ],
+      "population_model": "equal",
+      "r2_mode": "reference_scaled",
+      "baseline_order": 1,
+      "sites": [
+        {
+          "label": "A",
+          "shift_ppm": 4.2,
+          "fit_dshift_dT": true
+        },
+        {
+          "label": "B",
+          "shift_ppm": 3.6,
+          "fit_dshift_dT": true
+        }
+      ]
+    },
+    {
+      "name": "doublets 1.4-1.3",
+      "ppm_window": [
+        1.2,
+        1.5
+      ],
+      "population_model": "equal",
+      "r2_mode": "reference_scaled",
+      "baseline_order": 1,
+      "sites": [
+        {
+          "label": "A",
+          "shift_ppm": 1.4,
+          "couplings": [
+            6.8
+          ],
+          "fit_dshift_dT": true
+        },
+        {
+          "label": "B",
+          "shift_ppm": 1.3,
+          "couplings": [
+            6.8
+          ],
+          "fit_dshift_dT": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "excel": "tutorial_06.xlsx",
+  "spectrometer_MHz": 400.13,
+  "temperature": {
+    "regex": "(?P<T>-?\\d+(?:\\.\\d+)?)",
+    "unit": "K"
+  },
+  "units": "kcal",
+  "preprocess": {
+    "normalise": "max",
+    "reference_peak_ppm": [
+      7.88,
+      8.02
+    ],
+    "noise_window_ppm": [
+      5.5,
+      7.0
+    ]
+  },
+  "temperature_error": {
+    "random_K": 0.5,
+    "systematic_K": 1.0
+  },
+  "regions": [
+    {
+      "name": "four singlets",
+      "ppm_window": [
+        2.85,
+        3.75
+      ],
+      "population_model": "equal",
+      "processes": "A-B,C-D | A-C,B-D",
+      "r2_mode": "reference_scaled",
+      "baseline_order": 1,
+      "sites": [
+        {
+          "label": "A",
+          "shift_ppm": 3.6,
+          "fit_dshift_dT": true
+        },
+        {
+          "label": "B",
+          "shift_ppm": 3.5,
+          "fit_dshift_dT": true
+        },
+        {
+          "label": "C",
+          "shift_ppm": 3.1,
+          "fit_dshift_dT": true
+        },
+        {
+          "label": "D",
+          "shift_ppm": 3.0,
+          "fit_dshift_dT": true
+        }
+      ]
+    }
+  ]
+}

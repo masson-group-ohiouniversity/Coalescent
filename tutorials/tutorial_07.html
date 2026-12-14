@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coalescent — Tutorial 7 — Defending the numbers</title>
+<style>
+:root{--bg:#f7f7f5;--panel:#fff;--ink:#1c1c1a;--muted:#6b6b66;--line:#e2e2dd;
+  --accent:#a4243b;--blue:#2f5d8a;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--font)}
+.top{position:sticky;top:0;z-index:5;display:flex;gap:14px;align-items:center;
+  padding:10px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+.top b{font-size:15px}
+.top a{color:var(--muted);text-decoration:none;font-size:13px;padding:3px 8px;border-radius:6px}
+.top a:hover{background:var(--bg);color:var(--ink)}
+.top a.on{color:var(--ink);font-weight:600}
+.top .sp{flex:1}
+.wrap{display:grid;grid-template-columns:230px minmax(0,1fr);gap:36px;
+  max-width:1700px;margin:0 auto;padding:24px 28px 80px}
+nav.toc{position:sticky;top:58px;align-self:start;max-height:calc(100vh - 70px);
+  overflow:auto;font-size:13px;padding-right:8px}
+nav.toc ul{list-style:none;margin:0;padding:0}
+nav.toc ul ul{padding-left:12px;margin:2px 0 6px}
+nav.toc li{margin:3px 0}
+nav.toc a{color:var(--muted);text-decoration:none}
+nav.toc a:hover{color:var(--ink)}
+main{min-width:0}
+h1,h2,h3,h4{scroll-margin-top:64px}
+h1{font-size:26px;letter-spacing:-.01em;margin:0 0 18px}
+h2{font-size:20px;margin:40px 0 10px;padding-top:6px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:26px 0 8px}
+h4{font-size:14px;margin:18px 0 6px}
+a{color:var(--blue)}
+code{font:13px/1.4 var(--mono);background:#ececea;border-radius:4px;padding:1px 4px}
+pre{background:#1c1c1a;color:#f3f3f0;padding:12px 14px;border-radius:8px;overflow:auto;
+  font:12.5px/1.5 var(--mono)}
+pre code{background:none;color:inherit;padding:0;font-size:inherit}
+table{border-collapse:collapse;margin:10px 0 18px;font-size:13.5px;display:block;overflow:auto;max-width:100%}
+th,td{border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top;background:var(--panel)}
+th{background:#efefec;font-weight:600}
+ul,ol{padding-left:22px}
+li{margin:4px 0}
+li>ul,li>ol{margin-top:4px}
+figure{margin:22px 0;max-width:100%}
+figure img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:6px;background:#fff}
+figure img.natural{display:block}
+figcaption{font-size:13px;color:var(--muted);margin-top:7px;line-height:1.45}
+.figrow{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;max-width:100%}
+.figrow figure{flex:1 1 260px;margin:12px 0}
+footer{margin-top:50px;font-size:12px;color:var(--muted)}
+@media (max-width:900px){.wrap{grid-template-columns:1fr;gap:14px}
+  nav.toc{position:static;max-height:none;border-bottom:1px solid var(--line);padding-bottom:10px}}
+@media print{.top,nav.toc{display:none}.wrap{display:block;padding:0}pre{color:#000;background:#f2f2f2}}
+</style>
+</head>
+<body>
+<div class="top"><b>Coalescent</b><a href="../manual.html">Manual</a><a href="../methods.html">Methods</a><a href="../benchmarks.html">Benchmarks</a><a href="../tutorials/index.html" class=on>Tutorials</a><span class="sp"></span><a href="../index.html" title="the application, when this page is served by it">app</a><a href="https://github.com/masson-group-ohiouniversity/Coalescent">GitHub</a></div>
+<div class="wrap">
+<nav class="toc"><div class="toc">
+<ul>
+<li><a href="#1-quote-the-combined-row-not-the-boxes">1. Quote the combined row, not the boxes</a></li>
+<li><a href="#2-the-thermocouple">2. The thermocouple</a></li>
+<li><a href="#3-which-line">3. Which line</a></li>
+<li><a href="#4-leaving-a-point-out">4. Leaving a point out</a></li>
+<li><a href="#5-the-best-determined-temperature">5. The best-determined temperature</a></li>
+<li><a href="#6-a-second-signal-of-the-same-process">6. A second signal of the same process</a></li>
+<li><a href="#what-to-write-in-the-paper">What to write in the paper</a></li>
+</ul>
+</div>
+</nav>
+<main>
+<h1 id="tutorial-7-defending-the-numbers">Tutorial 7 — Defending the numbers</h1>
+<p>A fit always returns numbers. This tutorial is about knowing which of them to
+quote, with which uncertainty, and how to answer the questions a referee will
+ask: what the thermocouple error does, what the Eyring line is, what happens
+if one point is left out, and what the best-determined temperature means.
+The data are the two conformers of <a href="../tutorial_03.html">tutorial 3</a>, fitted
+here as two separate regions.</p>
+<p><strong>Files</strong>: <a href="tutorial_07.xlsx">tutorial_07.xlsx</a>, <a href="tutorial_07.json">tutorial_07.json</a>.
+True values: ΔH‡ = 15.50 kcal/mol, ΔS‡ = 1.00 cal/mol/K,
+ΔG‡(298.15 K) = 15.20 kcal/mol.</p>
+<p>Open the JSON, press <em>Fit all regions</em>, and go to the <em>singlets 4.2-3.6</em> tab.</p>
+<figure>
+<img src="img/t07_01_results.png" alt="The results card of the singlets region">
+<figcaption>The singlets: ΔH‡ = 15.46 ± 0.03 kcal/mol, ΔS‡ = 0.86 ± 0.10 cal/mol/K, ΔG‡(298 K) = 15.20 ± 0.002, formal errors; combined ±0.37, ±1.10, ±0.06.</figcaption>
+</figure>
+
+<h2 id="1-quote-the-combined-row-not-the-boxes">1. Quote the combined row, not the boxes</h2>
+<p>The boxes carry the formal error of the fit, which is what the covariance
+matrix says when the model is exactly right and the only noise is the one in
+the baseline. On real data that is never the whole story. The error budget
+adds what the fit cannot know: the scatter of the per-temperature rates
+about the line, the thermocouple, the assumed intrinsic linewidth. The
+<em>combined (quadrature)</em> row is the number to quote, and it is the number the
+saved figures and the text report quote. Here ±0.03 becomes ±0.37 kcal/mol on
+ΔH‡.</p>
+<h2 id="2-the-thermocouple">2. The thermocouple</h2>
+<p>Under <strong>1 Data</strong>, change the thermocouple uncertainty from 0.5 K random and
+1.0 K systematic to 0.2 K random and 2 K systematic, as for a probe that has
+not been calibrated. The budget follows at once, without refitting:</p>
+<figure>
+<img src="img/t07_02_results_thermo.png" alt="The same results card with the thermocouple inputs at 0.2 K random and 2 K systematic">
+<figcaption>With ±2 K systematic the temperature row grows from 0.14 to 0.21 kcal/mol on ΔH‡ and from 0.05 to 0.11 on ΔG‡(298 K): a systematic offset of the whole temperature scale moves ΔG‡ almost one to one through T·ΔS‡.</figcaption>
+</figure>
+
+<p>A systematic offset leaves the shape of the Eyring line alone and shifts its
+temperature axis; the random part scatters the points. Calibrate the probe
+(methanol or ethylene glycol) and put honest numbers here: they go straight
+into the uncertainty you publish. Put them back to 0.5 and 1.0 before going
+on.</p>
+<h2 id="3-which-line">3. Which line</h2>
+<p>Above the Eyring plot, three buttons choose what the line and the boxes
+describe.</p>
+<div class="figrow">
+<figure>
+<img src="img/t07_03_eyring_global.png" alt="The Eyring plot with the line of the lineshape fit">
+<figcaption><em>lineshape fit</em>: ΔH‡ and ΔS‡ fitted to every spectrum at once; the points are the rates fitted temperature by temperature and are not used for the line. This is the result.</figcaption>
+</figure>
+<figure>
+<img src="img/t07_05_eyring_unweighted.png" alt="The Eyring plot with the unweighted regression through the points">
+<figcaption><em>unweighted</em>: ordinary least squares through the points. ΔH‡ = 15.27 ± 0.08, ΔS‡ = 0.27 ± 0.28, ΔG‡(298 K) = 15.19: the cross-check the text report prints.</figcaption>
+</figure>
+<figure>
+<img src="img/t07_06_eyring_weighted.png" alt="The Eyring plot with the weighted regression">
+<figcaption><em>weighted</em>: 1/σ² from each point's formal error. The line follows the most precise points, near coalescence.</figcaption>
+</figure>
+</div>
+
+<figure>
+<img src="img/t07_04_results_unweighted.png" alt="The results card with the unweighted line chosen">
+<figcaption>With a regression chosen, the boxes, the R² and the first row of the budget describe that line, and the saved figures draw it.</figcaption>
+</figure>
+
+<p>The global lineshape fit is the method: it uses every point of every
+spectrum, weighted by the noise, and it is the only one of the three that
+does not depend on how well a rate can be extracted from each spectrum
+alone. The regressions are there to show that the rates, taken one by one,
+tell the same story; when they do not, the text report's χ² ratio and the
+<em>scatter</em> row say so. Go back to <em>lineshape fit</em>.</p>
+<h2 id="4-leaving-a-point-out">4. Leaving a point out</h2>
+<p>Double-click a point on the Eyring plot to kill it; double-click again to
+revive it. Here the coldest point (260 K) is killed:</p>
+<div class="figrow">
+<figure>
+<img src="img/t07_07_eyring_killed.png" alt="The Eyring plot with the 260 K point killed, drawn as an open circle">
+<figcaption>A killed point stays on the plot as an open circle and leaves the line.</figcaption>
+</figure>
+<figure>
+<img src="img/t07_08_results_killed.png" alt="The results card after killing a point: the regression over the survivors, with a note">
+<figcaption>The boxes switch to the regression over the nine surviving points (ΔH‡ = 15.40 ± 0.07, ΔG‡(298 K) = 15.19) and a note says why: the lineshape fit included the killed spectrum and no longer applies.</figcaption>
+</figure>
+</div>
+
+<p>Killing a point is a decision about the data, so it is never silent. The
+rate table marks the temperature, the budget's first row says <em>unweighted
+line</em>, save writes the figures as shown, and <em>Fit all regions</em> rebuilds the
+lineshape fit without that spectrum. A point excluded by the program
+because its rate is not identifiable (deep in slow or fast exchange) is
+different: it is struck through in the rate table, not drawn, and can be
+forced back in from there. Revive the point before going on.</p>
+<h2 id="5-the-best-determined-temperature">5. The best-determined temperature</h2>
+<p>Open the <em>full text report</em> tab.</p>
+<figure>
+<img src="img/t07_09_report.png" alt="The text report of the singlets region">
+<figcaption>The report: the rate at every temperature with its error and ΔG‡(T), the activation parameters with their correlation, the best-determined temperature, the regression cross-check and the χ² ratio, then the sensitivity tests.</figcaption>
+</figure>
+
+<p>ΔH‡ and ΔS‡ are 0.998 correlated: the Eyring intercept is an extrapolation
+to 1/T = 0, so the data fix the line only where they are, and a slightly
+steeper line with a slightly higher intercept fits almost as well. ΔG‡ at a
+temperature inside the measured range is what the data fix. The report
+marks the temperature where its uncertainty is smallest, 293 K here,
+ΔG‡ = 15.21 ± 0.002 kcal/mol against ±0.002 at 298 K, which is also inside
+the range; for the DMF series of tutorial 1, measured between 350 and 440 K,
+298 K is an extrapolation and the report says so. Quote ΔG‡ at the
+best-determined temperature, or at 298 K if it is inside the range; quote
+ΔH‡ and ΔS‡ together with their combined uncertainties, or not at all. A ΔS‡
+that looks mechanistically interesting is often the ΔH‡ error in disguise.</p>
+<p>The two checks on the model itself are in the same report: the residual of
+every spectrum against its noise (about 1 for a fit that describes the
+data; above 3 the model is wrong, usually a multiplet treated as a singlet
+or a stray peak in the window), and the χ² of the global fit against that of
+the independent per-temperature fits (1.001 here; a warning appears above
+1.2, when the rates do not want to lie on one Eyring line).</p>
+<h2 id="6-a-second-signal-of-the-same-process">6. A second signal of the same process</h2>
+<figure>
+<img src="img/t07_10_doublets_results.png" alt="The results card of the doublets region">
+<figcaption>The doublets, 2.8 ppm away and coalescing 22 K lower: ΔH‡ = 15.43 ± 0.02, ΔS‡ = 0.78 ± 0.06, ΔG‡(298 K) = 15.20; combined ±0.45, ±1.41, ±0.06.</figcaption>
+</figure>
+
+<p>Two regions that agree within their combined uncertainties are the best
+defence of a lineshape analysis, because they share nothing but the rate
+constant. Link them (<a href="../tutorial_03.html">tutorial 3</a>) to get one result from
+all the spectra, with the disagreement between the regions as a row of the
+budget.</p>
+<h2 id="what-to-write-in-the-paper">What to write in the paper</h2>
+<p>For this data set: ΔG‡(293 K) = 15.21 ± 0.06 kcal/mol; ΔH‡ = 15.5 ± 0.4
+kcal/mol and ΔS‡ = 0.9 ± 1.1 cal/mol/K (combined uncertainties: fit
+statistics, scatter of the rates, ±1 K systematic and ±0.5 K random in the
+temperature, ±10 % in the intrinsic linewidth taken from the TMS line); from
+a global lineshape fit of ten spectra between 260 and 350 K. The saved
+<code>summary.txt</code> has every number in this sentence.</p>
+<footer>Coalescent 1.0.0. Generated from <code>tutorials/tutorial_07.md</code> by <code>tools/build_docs.py</code>.</footer>
+</main>
+</div>
+</body>
+</html>

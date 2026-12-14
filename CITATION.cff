@@ -1,0 +1,43 @@
+cff-version: 1.2.0
+message: "If you use Coalescent in published work, please cite it as below."
+title: "Coalescent: activation parameters from variable-temperature NMR lineshapes"
+type: software
+authors:
+  - family-names: Masson
+    given-names: Eric
+    affiliation: "Department of Chemistry and Biochemistry, Ohio University"
+    # orcid: "https://orcid.org/XXXX-XXXX-XXXX-XXXX"
+version: 1.0.0
+date-released: 2026-12-14
+license: MIT
+repository-code: "https://github.com/masson-group-ohiouniversity/Coalescent"
+abstract: >-
+  Coalescent determines activation parameters from variable-temperature NMR
+  spectra by lineshape analysis. It reads a series of spectra recorded at
+  different temperatures (a multi-tab Excel workbook or one CSV file per
+  temperature), fits the exchange-broadened lineshape in the regions chosen by
+  the user, and returns ΔH‡, ΔS‡ and ΔG‡. The activation parameters are fitted
+  globally to the spectra at all temperatures and come with an error budget:
+  fit statistics, scatter of the rates about the Eyring line, temperature
+  calibration, the assumption made on 1/T2, and the disagreement between
+  regions that report on the same process. When the exchanging sites are
+  unequally populated, Coalescent also returns ΔH°, ΔS° and ΔG° of the
+  equilibrium from the same spectra (van 't Hoff analysis) and the barrier of
+  the reverse step. Lineshapes are calculated with the general N-site
+  Kubo–Sack formalism, and with density-matrix engines for mutual exchange in
+  coupled spin systems and for coupled conformers. Two front ends share one
+  fitting code and give the same numbers from the same settings: a graphical
+  interface that runs locally in a browser, and a command line for scripted
+  analyses. Coalescent is written in Python and comes with a manual, a
+  description of the methods, benchmarks on synthetic spectra with known
+  parameters, and eight step-by-step tutorials.
+keywords:
+  - NMR spectroscopy
+  - dynamic NMR
+  - variable-temperature NMR
+  - lineshape analysis
+  - chemical exchange
+  - coalescence
+  - Eyring equation
+  - activation parameters
+  - van 't Hoff analysis

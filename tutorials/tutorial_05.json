@@ -1,0 +1,72 @@
+{
+  "excel": "tutorial_05.xlsx",
+  "spectrometer_MHz": 400.13,
+  "temperature": {
+    "regex": "(?P<T>-?\\d+(?:\\.\\d+)?)",
+    "unit": "K"
+  },
+  "units": "kcal",
+  "preprocess": {
+    "normalise": "max",
+    "reference_peak_ppm": [
+      7.2,
+      7.32
+    ],
+    "noise_window_ppm": [
+      5.5,
+      6.8
+    ]
+  },
+  "temperature_error": {
+    "random_K": 0.5,
+    "systematic_K": 1.0
+  },
+  "regions": [
+    {
+      "name": "CH2 Ha/Hb",
+      "ppm_window": [
+        3.15,
+        3.7
+      ],
+      "population_model": "equal",
+      "exchange_mode": "mutual",
+      "j_mutual": 12.5,
+      "r2_mode": "reference_scaled",
+      "baseline_order": 1,
+      "sites": [
+        {
+          "label": "Ha",
+          "shift_ppm": 3.55,
+          "fit_dshift_dT": true
+        },
+        {
+          "label": "Hb",
+          "shift_ppm": 3.3,
+          "fit_dshift_dT": true
+        }
+      ]
+    },
+    {
+      "name": "methyls",
+      "ppm_window": [
+        0.8,
+        1.25
+      ],
+      "population_model": "equal",
+      "r2_mode": "reference_scaled",
+      "baseline_order": 1,
+      "sites": [
+        {
+          "label": "MeA",
+          "shift_ppm": 1.1,
+          "fit_dshift_dT": true
+        },
+        {
+          "label": "MeB",
+          "shift_ppm": 0.95,
+          "fit_dshift_dT": true
+        }
+      ]
+    }
+  ]
+}
