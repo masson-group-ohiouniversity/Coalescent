@@ -1,5 +1,7 @@
 # Coalescent
 
+[![DOI](https://zenodo.org/badge/github/1496931951.svg)](https://doi.org/10.5281/zenodo.25215578)
+
 Activation parameters from variable-temperature NMR lineshapes.
 
 Coalescent reads a series of spectra recorded at different temperatures — a
@@ -51,7 +53,12 @@ start with [tutorials/tutorial_01.html](tutorials/tutorial_01.html).
 
 ## Citing
 
-Please cite the version you used; see [CITATION.cff](CITATION.cff).
+If you use Coalescent in published work, please cite the version you used:
+
+Masson, E. *Coalescent*, version 1.0.0; Zenodo, 2026.
+https://doi.org/10.5281/zenodo.25215579
+
+The "Cite this repository" button on the GitHub page gives the reference.
 
 ## License
 
