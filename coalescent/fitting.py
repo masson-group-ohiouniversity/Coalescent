@@ -252,6 +252,24 @@ class RegionFit:
     eyring_reverse: object = None
     # one entry per kinetic process; entry 0 duplicates the fields above
     procs: list = field(default_factory=list)
+    # Which loaded spectra ``model_independent`` holds (indices into the
+    # arrays above), or None when it holds them all.  A killed spectrum is
+    # not in it: it takes no part in the fit, and its own fit, made
+    # afterwards for display, is in ``killed_fits`` {index: (model, theta)}.
+    tab_index: object = None
+    killed_fits: dict = field(default_factory=dict)
+
+    def tab(self, i):
+        """The tab-by-tab fit of loaded spectrum ``i``: (model, theta, index
+        of that spectrum in the model)."""
+        i = int(i)
+        if i in self.killed_fits:
+            m, th = self.killed_fits[i]
+            return m, th, 0
+        if self.tab_index is None:
+            return self.model_independent, self.theta_independent, i
+        j = int(np.flatnonzero(np.asarray(self.tab_index) == i)[0])
+        return self.model_independent, self.theta_independent, j
 
 
 def _multistart_k(model: RegionModel, theta, n_grid=41, local_r2=False):
@@ -447,21 +465,74 @@ def profile_k(model, theta, i, span=1.2, n=9, max_nfev=150, p=0):
     return float(10.0 ** g_lo), float(10.0 ** g_hi)
 
 
-def fit_region(spec: RegionSpec, temps, ppm_list, y_list, sigma=None,
-               verbose=True, max_nfev=4000, max_rel_k_err=1.0,
-               min_temperatures=4, killed=None, forced=None,
-               progress=None, eyring_weighting="ols",
-               killed_vh=None) -> RegionFit:
-    """Two-stage fit.
+class _Hopeless(Exception):
+    """Raised from inside a fit that can no longer end below its target."""
+
+    def __init__(self, best):
+        super().__init__("the fit can no longer reach its target")
+        self.best = best
+
+
+def _watched(fun, target, per_iter, max_iter, window=20):
+    """``fun``, with a watch on the fit that is running on it.
+
+    For a fit whose result is used only if its cost ends below ``target``.
+    Every ``window`` iterations (``per_iter`` evaluations each: one Jacobian
+    by finite differences and a step) the lowest cost so far is compared
+    with the one a window earlier, and that pace is carried over the
+    iterations that are left.  If even so the cost stays above ``target``,
+    twice in a row, :class:`_Hopeless` is raised and the fit ends there.
+
+    A fit that is already below ``target`` is never stopped, and one that is
+    not stopped runs exactly as it would without the watch: the residuals
+    are passed through untouched.
+    """
+    block = int(window) * int(per_iter)
+    budget = int(max_iter) * int(per_iter)
+    state = {"n": 0, "best": np.inf, "mark": None, "strikes": 0}
+
+    def f(theta):
+        r = fun(theta)
+        c = 0.5 * float(np.dot(r, r))
+        state["n"] += 1
+        if c < state["best"]:
+            state["best"] = c
+        if state["mark"] is None:
+            state["mark"] = c
+        elif state["n"] % block == 0:
+            best, mark = state["best"], state["mark"]
+            state["mark"] = best
+            if best <= target:
+                state["strikes"] = 0
+            else:
+                left = max(budget - state["n"], 0) / block
+                pace = min(best / mark, 1.0) if mark > 0 else 1.0
+                if best * pace ** left > target:
+                    state["strikes"] += 1
+                    if state["strikes"] >= 2:
+                        raise _Hopeless(best)
+                else:
+                    state["strikes"] = 0
+        return r
+    return f
+
+
+def _fit_region_core(spec: RegionSpec, temps, ppm_list, y_list, sigma=None,
+                     verbose=True, max_nfev=4000, max_rel_k_err=1.0,
+                     min_temperatures=4, killed=None, forced=None,
+                     progress=None, eyring_weighting="ols",
+                     killed_vh=None) -> RegionFit:
+    """Two-stage fit of the spectra it is given (see :func:`fit_region`, which
+    takes the killed spectra out before calling this).
 
     ``forced`` lists temperatures to keep in the Eyring analysis even though
     the rate there is poorly determined -- the estimate is still the best one
     available, and whether an imprecise point is worth using is a judgement
     for the experimenter, not the program's.
 
-    ``killed`` lists temperatures the user has rejected by hand.  They are
-    still fitted tab by tab, so their rate and lineshape can be shown and the
-    decision reconsidered, but they take no part in the Eyring analysis.
+    ``killed`` is used here only for a spectrum with no signal in its window
+    (found below): it stays in the model with negligible weight and takes no
+    part in the Eyring analysis.  Spectra the user killed never arrive here.
 
     ``max_rel_k_err`` drops temperatures at which the lineshape carries no
     rate information -- deep in the slow- or fast-exchange limit the spectrum
@@ -590,10 +661,26 @@ def fit_region(spec: RegionSpec, temps, ppm_list, y_list, sigma=None,
                 thc[m1.index[f"ddeltadT[{j_}]"]] = float(np.clip(
                     s_.dshift_dT, m1.lb[m1.index[f"ddeltadT[{j_}]"]],
                     m1.ub[m1.index[f"ddeltadT[{j_}]"]]))
-        r1c = least_squares(_tracked(m1, 0.52, 0.62, "refitting with the drift released"),
-                            thc, bounds=(m1.lb, m1.ub), x_scale="jac", max_nfev=max_nfev,
-                            verbose=2 if verbose else 0)
-        if r1c.cost < r1.cost:
+        # This start is kept only if it ends below the first fit, so it is
+        # watched and dropped once it plainly cannot.  Where the lines move
+        # with temperature a model without drift cannot follow them, and the
+        # start it hands over is far off: two singlets 6 Hz apart that move by
+        # 15 Hz over the series began here at 700 times the chi2 of the first
+        # fit and crept down by half a percent in 4000 iterations -- 220,000
+        # evaluations, ten minutes for one region -- to be thrown away.  A
+        # start that is already below the first fit is never interrupted.
+        try:
+            r1c = least_squares(
+                _watched(_tracked(m1, 0.52, 0.62, "refitting with the drift released"),
+                         r1.cost, thc.size + 1, max_nfev),
+                thc, bounds=(m1.lb, m1.ub), x_scale="jac", max_nfev=max_nfev,
+                verbose=2 if verbose else 0)
+        except _Hopeless as stop:
+            r1c = None
+            if verbose:
+                print(f"  the start without drift was dropped: chi2 {2 * stop.best:.4g} "
+                      f"against {2 * r1.cost:.4g}, and no longer falling")
+        if r1c is not None and r1c.cost < r1.cost:
             if verbose:
                 print(f"  the start without drift found a better basin "
                       f"({2 * r1.cost:.4g} -> {2 * r1c.cost:.4g})")
@@ -1245,6 +1332,324 @@ def fit_region(spec: RegionSpec, temps, ppm_list, y_list, sigma=None,
     return fit
 
 
+def _fit_killed_tab(fit, i_orig, T, ppm, y, sigma_i, max_nfev=4000,
+                    max_rel_k_err=1.0):
+    """Fit one killed spectrum on its own, so that it can still be shown.
+
+    Everything the spectra share -- the site shifts and their drift, the
+    Gaussian width, the couplings, a common 1/T2 -- is held at the values the
+    retained spectra gave.  Only what belongs to this spectrum is fitted: its
+    rate(s), its own 1/T2 (tied to its retained neighbours' as in the region
+    fit), a rigid shift and, where they are fitted, its populations: the
+    spectrum is treated as if it alone were put back, with the others frozen.
+    Nothing flows the other way: the fit of the retained spectra is finished
+    before this is called, and nothing here changes it.
+
+    Returns (model, theta, info); ``info`` holds this spectrum's numbers in
+    the form the region fit keeps them.
+    """
+    m1, th1 = fit.model_independent, fit.theta_independent
+    spec = m1.spec
+    pop_free = spec.population_model in ("thermo", "free")
+    Tk = float(T)
+    mk = RegionModel(spec, [Tk], [ppm], [y],
+                     None if sigma_i is None else [float(sigma_i)],
+                     mode="independent", t_index=[int(i_orig)],
+                     pop_mode="free" if pop_free else None)
+    # the sites are held, so nothing else describes this spectrum's rigid
+    # shift: its offset is used as it is (see RegionModel._offsets)
+    mk._raw_offsets = True
+    P = mk.n_proc
+    own = {"log10R2[0]", "shift_off[0]", "gauss_fwhm[0]"}
+    own |= {mk._kname(p_, 0) for p_ in range(P)}
+    own |= {nm for nm in mk.pnames
+            if nm.startswith("lnK[") and nm.endswith("][0]")}
+    is_own = np.array([nm in own for nm in mk.pnames])
+
+    x = mk.p0.copy()
+    for q, nm in enumerate(mk.pnames):             # what the spectra share
+        if nm not in own:
+            x[q] = th1[m1.index[nm]]
+
+    def put(name, v):
+        if name in mk.index and v is not None and np.isfinite(v):
+            q = mk.index[name]
+            x[q] = float(np.clip(v, mk.lb[q], mk.ub[q]))
+
+    # starting values: the Eyring line of the retained spectra for the rate,
+    # the nearest retained spectrum for the linewidth, their van 't Hoff line
+    # for the populations
+    near = int(np.argmin(np.abs(np.asarray(m1.T, float) - Tk)))
+    for p_ in range(P):
+        g = fit.procs[p_]["eyring_global"] if fit.procs else fit.eyring_global
+        kg = float(eyring_k(Tk, g.dH, g.dS))
+        put(mk._kname(p_, 0), np.log10(kg) if np.isfinite(kg) and kg > 0 else None)
+    for nm in ("log10R2", "gauss_fwhm"):
+        if f"{nm}[{near}]" in m1.index:
+            put(f"{nm}[0]", th1[m1.index[f"{nm}[{near}]"]])
+    put("shift_off[0]", 0.0)
+    for j in range(1, mk.nP):
+        v = None
+        vg = (fit.vant_hoff_global[j - 1]
+              if j - 1 < len(fit.vant_hoff_global or []) else None)
+        if vg is not None and np.isfinite(vg.dH) and np.isfinite(vg.dS):
+            v = -(vg.dH * 1000.0 - Tk * vg.dS) / (R_GAS * Tk)
+        elif f"lnK[{j}][{near}]" in m1.index:
+            v = th1[m1.index[f"lnK[{j}][{near}]"]]
+        put(f"lnK[{j}][0]", v)
+
+    qs = [q for q in range(x.size)
+          if is_own[q] and mk.ub[q] - mk.lb[q] > 1e-6]
+
+    # Its own 1/T2 is tied to that of the retained spectra next to it, the
+    # way the region fit ties neighbours (RegionModel._r2_smoothness): where
+    # exchange broadening is large k and 1/T2 supply the same width, and a
+    # spectrum left to itself splits it arbitrarily -- its rate would then
+    # say nothing about why it was killed.
+    prior = []                         # (index, log10 1/T2 of a neighbour, scale)
+    w = getattr(spec, "r2_smoothness", 0.004)
+    if (spec.r2_mode == "per_temperature" and w and w > 0
+            and "log10R2[0]" in mk.index):
+        tabs = [int(t) for t in m1._Tidx]      # loaded-spectrum numbers
+        below = [j for j, t in enumerate(tabs) if t < i_orig]
+        above = [j for j, t in enumerate(tabs) if t > i_orig]
+        for j in below[-1:] + above[:1]:
+            prior.append((mk.index["log10R2[0]"],
+                          float(th1[m1.index[f"log10R2[{j}]"]]),
+                          w * max(abs(float(m1.T[j]) - Tk), 1e-6)))
+
+    def resid(th):
+        r_ = mk.residuals(th)
+        if prior:
+            r_ = np.concatenate(
+                [r_, [(th[q] - v) / sc for q, v, sc in prior]])
+        return r_
+
+    def solve(start):
+        start = np.clip(start, mk.lb, mk.ub)
+        start[~is_own] = x[~is_own]
+
+        def f(sub, base=start):
+            th = base.copy()
+            th[qs] = sub
+            return resid(th)
+
+        r = least_squares(f, start[qs], bounds=(mk.lb[qs], mk.ub[qs]),
+                          x_scale="jac", max_nfev=max_nfev)
+        th = start.copy()
+        th[qs] = r.x
+        return r, th
+
+    # two starts -- the trend of the retained spectra, and a scan of the rate
+    # (and linewidth) over its whole range -- then one more look for a better
+    # minimum around the winner, as the region fit does for its own spectra
+    r, th = min((solve(x), solve(_multistart_k(mk, x))),
+                key=lambda c: c[0].cost)
+    thb = np.clip(_multistart_k(mk, th, n_grid=81, local_r2=True), mk.lb, mk.ub)
+    thb[~is_own] = x[~is_own]
+    if 0.5 * float(np.sum(resid(thb) ** 2)) < r.cost * 0.999:
+        rb, thb = solve(thb)
+        if rb.cost < r.cost:
+            r, th = rb, thb
+
+    # two errors, as for the retained spectra: from this spectrum's data
+    # alone, and with the tie to the neighbours' 1/T2 counted in.  The first
+    # is the one shown unless it says the rate is undetermined (deep in fast
+    # exchange it is thousands of times k), where the second is what is known.
+    n_res = int(np.size(y)) + len(prior)
+    cov = _covariance(r, n_res, len(qs), n_prior=len(prior))
+    cov_p = _covariance(r, n_res, len(qs)) if prior else cov
+    pos = {q: a for a, q in enumerate(qs)}
+
+    def err(q, c=None):
+        c = cov if c is None else c
+        if q not in pos:
+            return 0.0
+        v = c[pos[q], pos[q]]
+        return float(np.sqrt(max(v, 0.0))) if np.isfinite(v) else float("inf")
+
+    k = mk.rates_all(th)[:, 0]
+    kq = [mk.index[mk._kname(p_, 0)] for p_ in range(P)]
+    k_err_data = np.array([k[p_] * np.log(10) * err(kq[p_]) for p_ in range(P)])
+    k_err_post = np.array([k[p_] * np.log(10) * err(kq[p_], cov_p)
+                           for p_ in range(P)])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        loose = ~(k_err_data <= max_rel_k_err * k)
+    k_err = np.where(loose, k_err_post, k_err_data)
+    rmse, noise, misfit = _misfit(mk, th)
+    lnK = {}
+    for j in range(1, mk.nP):
+        nm = f"lnK[{j}][0]"
+        if nm in mk.index:
+            lnK[j] = (float(th[mk.index[nm]]), err(mk.index[nm]))
+    info = {"k": k, "k_err": k_err, "k_err_data": k_err_data,
+            "k_err_post": k_err_post, "rmse": float(rmse[0]),
+            "noise": float(noise[0]), "misfit": float(misfit[0]), "lnK": lnK}
+    return mk, th, info
+
+
+def fit_region(spec: RegionSpec, temps, ppm_list, y_list, sigma=None,
+               verbose=True, max_nfev=4000, max_rel_k_err=1.0,
+               min_temperatures=4, killed=None, forced=None,
+               progress=None, eyring_weighting="ols",
+               killed_vh=None) -> RegionFit:
+    """Two-stage fit of a region (see :func:`_fit_region_core` for the fit).
+
+    ``killed`` lists temperatures the user has rejected by hand.  Killing a
+    spectrum is the same as removing it from the input: the killed spectra
+    are taken out before anything is fitted, so the shifts, their drift, the
+    Gaussian width, the linewidths, every starting value and every result of
+    the others are exactly what the same data without those spectra give.
+    (They used to stay in the tab-by-tab stage, where the spectra share
+    those parameters: on real data the same six spectra then gave dH! 19.17
+    with two colder ones killed and 18.98 with the two removed from the
+    workbook -- two minima of chi-square, reached from different starts.)
+
+    A killed spectrum is fitted afterwards, on its own, with what the
+    spectra share held at the values of the retained ones, so that its rate
+    and lineshape can still be shown and the decision reconsidered.
+
+    ``killed_vh`` is a different thing: it takes one K out of the van 't
+    Hoff analysis and leaves the spectrum, and its rate, in the fit.
+    """
+    kill_set = {round(float(t), 3) for t in (killed or [])}
+    dead = [i for i, t in enumerate(temps) if round(float(t), 3) in kill_set]
+    if not dead:
+        return _fit_region_core(
+            spec, temps, ppm_list, y_list, sigma, verbose=verbose,
+            max_nfev=max_nfev, max_rel_k_err=max_rel_k_err,
+            min_temperatures=min_temperatures, killed=None, forced=forced,
+            progress=progress, eyring_weighting=eyring_weighting,
+            killed_vh=killed_vh)
+
+    nT = len(temps)
+    dead_set = set(dead)
+    kept = [i for i in range(nT) if i not in dead_set]
+    if len(kept) < 2:
+        raise ValueError(
+            "too few temperatures left after removing the points you "
+            "killed -- revive one by double-clicking it on the Eyring plot")
+
+    # ---- the retained spectra, exactly as if the others were not there ----
+    core_spec = copy.deepcopy(spec)
+    r2_all = None
+    if spec.r2_fixed is not None and np.size(spec.r2_fixed) == nT:
+        r2_all = np.array(spec.r2_fixed, dtype=float)
+        core_spec.r2_fixed = r2_all[kept].copy()
+    sig_all = None if sigma is None else np.asarray(sigma, float)
+    fit = _fit_region_core(
+        core_spec, [temps[i] for i in kept], [ppm_list[i] for i in kept],
+        [y_list[i] for i in kept],
+        None if sig_all is None else sig_all[kept], verbose=verbose,
+        max_nfev=max_nfev, max_rel_k_err=max_rel_k_err,
+        min_temperatures=min_temperatures, killed=None, forced=forced,
+        progress=((lambda f, msg: progress(0.92 * f, msg)) if progress
+                  else None),
+        eyring_weighting=eyring_weighting, killed_vh=killed_vh)
+
+    # ---- back to the numbering of the loaded spectra ----------------------
+    m1, m2 = fit.model_independent, fit.model
+    cs = m1.spec
+    capped_extra = []
+    if r2_all is not None and cs.r2_fixed is not None:
+        full = r2_all.copy()
+        full[kept] = np.asarray(cs.r2_fixed, float)
+        if cs.r2_mode == "reference":       # the cap, for the killed ones too
+            for i in dead:
+                r2_max = np.pi * _observed_fwhm_hz(ppm_list[i], y_list[i],
+                                                   cs.spectrometer_mhz)
+                if np.isfinite(r2_max) and full[i] > r2_max:
+                    capped_extra.append({"T": float(temps[i]),
+                                         "from": float(full[i]),
+                                         "to": float(r2_max)})
+                    full[i] = r2_max
+        for mm in (m1, m2):
+            mm.spec.r2_fixed = full
+        spec.r2_fixed = full
+    # the models look their reference 1/T2 up by loaded-spectrum index, and
+    # everything that draws a fit maps the global model back through it
+    m1._Tidx = [int(i) for i in kept]
+    m2._Tidx = [int(kept[j]) for j in m2._Tidx]
+    if spec.t_ref is None:
+        spec.t_ref = cs.t_ref
+
+    # ---- the killed spectra, each on its own, for display only ------------
+    killed_fits, info = {}, {}
+    for n, i in enumerate(dead):
+        if progress:
+            progress(0.92 + 0.07 * n / len(dead),
+                     f"the killed spectrum at {float(temps[i]):g} K, on its own")
+        mk, thk, inf = _fit_killed_tab(
+            fit, i, temps[i], ppm_list[i], y_list[i],
+            None if sig_all is None else sig_all[i], max_nfev=max_nfev,
+            max_rel_k_err=max_rel_k_err)
+        killed_fits[i] = (mk, thk)
+        info[i] = inf
+
+    kept_a = np.asarray(kept, dtype=int)
+    n_kept = len(kept)
+
+    def spread(a, fill, dtype=float):
+        out = np.full(nT, fill, dtype=dtype)
+        out[kept_a] = np.asarray(a)
+        return out
+
+    def with_dead(a, key, p_=None):
+        out = spread(a, np.nan)
+        for i in dead:
+            v = info[i][key]
+            out[i] = v if p_ is None else v[p_]
+        return out
+
+    fit.theta_independent_T = np.asarray(temps, dtype=float)
+    fit.used_mask = spread(fit.used_mask, False, bool)
+    fit.k_per_T = with_dead(fit.k_per_T, "k", 0)
+    fit.k_err = with_dead(fit.k_err, "k_err", 0)
+    fit.k_err_data = with_dead(fit.k_err_data, "k_err_data", 0)
+    fit.constrained = spread(fit.constrained, False, bool)
+    fit.rmse = with_dead(fit.rmse, "rmse")
+    for p_, pr in enumerate(fit.procs):
+        for key in ("k", "k_err", "k_err_data", "k_err_post"):
+            pr[key] = with_dead(pr[key], key, p_)
+        for key in ("used", "constrained"):
+            pr[key] = spread(pr[key], False, bool)
+    for lst in (fit.vant_hoff_linear, fit.vant_hoff_global):
+        for n, v in enumerate(lst or []):
+            j = n + 1
+            if getattr(v, "lnK", None) is not None and np.size(v.lnK) == n_kept:
+                a = spread(v.lnK, np.nan)
+                e = (spread(v.lnK_err, np.nan) if v.lnK_err is not None
+                     else None)
+                for i in dead:
+                    if j in info[i]["lnK"]:
+                        a[i] = info[i]["lnK"][j][0]
+                        if e is not None:
+                            e[i] = info[i]["lnK"][j][1]
+                v.lnK, v.lnK_err = a, e
+            for attr in ("used", "measured"):
+                u = getattr(v, attr, None)
+                if u is not None and np.size(u) == n_kept:
+                    setattr(v, attr, spread(u, False, bool))
+
+    d = fit.diagnostics
+    key3 = lambda t: round(float(t), 3)                         # noqa: E731
+    d["killed_temperatures_K"] = [float(temps[i]) for i in dead]
+    vhk = {key3(t) for t in (killed_vh or [])}
+    d["vh_killed_temperatures_K"] = [float(t) for t in temps if key3(t) in vhk]
+    excl = ({key3(t) for t in (d.get("temperatures_excluded_K") or [])}
+            | {key3(temps[i]) for i in dead})
+    d["temperatures_excluded_K"] = [float(t) for t in temps if key3(t) in excl]
+    for key, src in (("misfit_ratio", "misfit"),
+                     ("noise_from_residual", "noise")):
+        if d.get(key) is not None and len(d[key]) == n_kept:
+            d[key] = [float(v) for v in with_dead(d[key], src)]
+    if capped_extra:
+        d["r2_capped"] = list(d.get("r2_capped") or []) + capped_extra
+    fit.tab_index = kept_a
+    fit.killed_fits = killed_fits
+    return fit
+
+
 def _eyring_outliers(T, k, k_err, keep, z_max=4.0, min_factor=1.3):
     """Temperatures whose rate sits far off the Eyring line.
 
@@ -1417,15 +1822,17 @@ def r2_sensitivity(fit, frac=0.10):
     """
     from scipy.optimize import minimize_scalar
 
-    m = fit.model_independent
-    th = fit.theta_independent.copy()
+    Tall = np.asarray(fit.theta_independent_T, float)
+    # each loaded spectrum through its own tab-by-tab fit: the retained ones
+    # in the region's model, a killed one in the fit made for it alone
+    tabs = [fit.tab(i) for i in range(Tall.size)]
     keep = fit.used_mask
     out = {"frac": frac}
 
     def k_at(scale):
-        m._r2_extra = scale
         ks = []
-        for i in range(m.nT):
+        for m, th, i in tabs:
+            m._r2_extra = scale
             j = m.index[m._kname(0, i)]
             lk0 = th[j]
 
@@ -1439,13 +1846,13 @@ def r2_sensitivity(fit, frac=0.10):
                                 method="bounded",
                                 options={"xatol": 1e-3, "maxiter": 40})
             ks.append(10.0 ** float(r.x))
-        m._r2_extra = 1.0
+            m._r2_extra = 1.0
         return np.array(ks)
 
-    base = eyring_regression(m.T[keep], fit.k_per_T[keep])
+    base = eyring_regression(Tall[keep], fit.k_per_T[keep])
     for tag, scale in (("hi", 1.0 + frac), ("lo", 1.0 - frac)):
         k = k_at(scale)
-        reg = eyring_regression(m.T[keep], k[keep])
+        reg = eyring_regression(Tall[keep], k[keep])
         out[tag] = {"dH": reg.dH, "dS": reg.dS, "dG_298": reg.dG_298,
                     "dG_best": delta_g(base.T_best, reg.dH, reg.dS),
                     "k_ratio": (k / fit.k_per_T).tolist()}

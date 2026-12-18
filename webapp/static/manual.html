@@ -84,7 +84,7 @@ footer{margin-top:50px;font-size:12px;color:var(--muted)}
 </nav>
 <main>
 <h1 id="coalescent-user-manual">Coalescent — user manual</h1>
-<p>Version 1.0.0. Coalescent fits exchange-broadened NMR lineshapes recorded at
+<p>Version 1.0.1. Coalescent fits exchange-broadened NMR lineshapes recorded at
 several temperatures and returns the activation parameters ΔH‡, ΔS‡ and ΔG‡
 of the exchange. When the exchanging sites are unequally populated it also
 returns the ground-state ΔH°, ΔS° and ΔG° from the same spectra, and the
@@ -303,7 +303,13 @@ section 5.</p>
   soon as one is killed, revived or forced the boxes show the regression over
   the points shown, with a note saying so. Press <em>Fit all regions</em> again and the
   lineshape fit is rebuilt without the killed spectra; it then applies again,
-  and the killed points stay on the plot as open circles.</li>
+  and the killed points stay on the plot as open circles. A killed spectrum
+  is a removed spectrum: the refit gives exactly what the same data without
+  it give, because the killed spectrum takes no part in anything the spectra
+  share (the chemical shifts and their drift, the Gaussian width, the
+  linewidths, the starting values). It is then fitted on its own, as if it
+  alone were put back with everything of the retained spectra frozen, only
+  so that its rate and its fitted line can still be shown.</li>
 <li>The <strong>rate constants</strong> table. Struck-through rows are temperatures where k
   is not identifiable (deep in slow or fast exchange, or a spectrum the model
   cannot describe); they are excluded from the Eyring analysis and not
@@ -340,6 +346,14 @@ report</em> tab and in the saved <code>summary.txt</code>. Read them before quot
 <p>A <strong>link group</strong> tab shows the same cards for the pooled fit, every region's
 rates on one Eyring plot, and a region-by-region table of how far each
 region's own rates sit from the common line.</p>
+<p>The regions of a link group are also reported in one direction. Which signal
+is called A is a convention, and a region whose A is the other conformer
+would give ΔH°, ΔS° and ΔG° of the opposite sign and the barrier of the
+reverse step. Such a region is recognised from its populations and fitted
+with its two sites in the other order, so that every region of the group runs
+the way the first one does; a note on its tab says so. Regions without a link
+group are not compared with one another: each keeps the direction of its own
+labels, and there is no pooled result.</p>
 <h3 id="step-4-figures">Step 4 — Figures</h3>
 <p>A publication stack of fitted spectra, one column per region: data in black,
 fit in red, temperatures at the left, Arial 9 pt, 600 dpi, ticks inward. One
@@ -356,6 +370,33 @@ decimal, <code>T, 0:</code> with none). Choose the width (3.3 in for one journal
 results folder and previewed; double-click the preview to open the file. A
 temperature a region was not fitted at is skipped and named. The specification
 is saved with the session.</p>
+<p>A session opened from its file needs no new fit for this: the figure is drawn
+from the fitted spectra saved with it, and the page says so.</p>
+<p>The chemical-shift axis of a region can be set after its number or name: the
+downfield limit, the upfield limit and, if wanted, the distance between ticks,
+all in ppm.</p>
+<pre><code>1, 8.40, 7.80, 0.1: 258, 268, 278
+</code></pre>
+<p>draws region 1 from 8.40 to 7.80 ppm with a tick every 0.1 ppm. Only what lies
+between the limits is drawn, each trace scaled to its highest fitted point
+there. Limits wider than the region leave the ends empty: a region holds no
+data outside its window. Without them the axis spans the region.</p>
+<p>Four more lines are optional, anywhere in the specification:</p>
+<pre><code>font: 8
+line: 1, 0.4, green
+width: 3.5
+format: png, pdf, svg
+</code></pre>
+<p><code>font</code> is the size of the text in points (9 without the line). <code>line</code> gives
+the thickness of the spectrum, then that of the fit, in points, and the colour
+of the fit (1, 0.4 and red without the line). The colour can be left out, as
+in <code>line: 1, 0.4</code>; the two thicknesses go together. <code>width</code> is the width of
+the figure in inches, from 1 to 20, or in centimetres when written with the
+unit, as in <code>width: 8.9 cm</code>; it takes the place of the width chosen in the
+list. <code>format</code> names the file types, and the figure is written once in each,
+under the file name with that extension: png, jpg, tif, pdf, svg, eps, ps or
+webp (png without the line). In pdf, svg and eps the text stays text, so the
+figure can still be edited in a drawing program.</p>
 <div class="figrow">
 <figure>
 <img src="docs/dmf_stack.png" width="330" alt="Stack of seven DMF spectra from 350 to 440 K with the fitted lineshapes in red">
@@ -505,7 +546,7 @@ defaults are <code>area</code> and <code>per_temperature</code>.</p>
 </figure>
 </div>
 
-<p>Plus <code>summary.txt</code> (the text report of every region, with the warnings and the error budget),
+<p>Plus <code>summary.txt</code> (the text report of every region and of every link group, with the warnings and the error budget),
 <code>all_results.json</code>, <code>stack.png</code> (command line), <code>group_*</code> figures for link
 groups, <code>figure_stack.png</code> or the name you chose (step 4), and
 <code>coalescent_session.json</code>, which reopens the analysis in the interface. JSON
@@ -664,7 +705,11 @@ classical one, closed forms and an independent full Kronecker build).
 through the examples and compares every box and every error-budget row it
 shows with the files save writes, as fitted, after the thermocouple inputs
 change, with each Eyring line chosen and with points killed; and the page's
-save with the command line's results.</p>
+save with the command line's results.
+<code>python tests/test_kill_equals_remove.py</code> checks that killing spectra gives
+exactly the analysis of the same data without them, and
+<code>python tests/test_second_start_watch.py</code> the rule that gives up a second
+start of the tab-by-tab fit that cannot catch up with the first.</p>
 <h2 id="8-limits-and-notes">8. Limits and notes</h2>
 <ul>
 <li>Classical multiplets are first order: couplings to passive partners whose
@@ -705,7 +750,7 @@ save with the command line's results.</p>
 <h2 id="10-citing">10. Citing</h2>
 <p>See <a href="https://github.com/masson-group-ohiouniversity/Coalescent/blob/main/CITATION.cff">CITATION.cff</a>. Coalescent is released under the MIT
 license; the bundled Plotly library is MIT-licensed by Plotly, Inc.</p>
-<footer>Coalescent 1.0.0. Generated from <code>MANUAL.md</code> by <code>tools/build_docs.py</code>.</footer>
+<footer>Coalescent 1.0.1. Generated from <code>MANUAL.md</code> by <code>tools/build_docs.py</code>.</footer>
 </main>
 </div>
 </body>

@@ -1680,9 +1680,9 @@ async function poll(st) {
   const nx = j.results.reduce((a, r) =>
     a + r.used.filter(u => !u).length, 0);
   toast('Fits are now drawn on the stack — use "zoom to selected region" ' +
-        'to look closely.' + (nx ? '  Dotted curves are tabs excluded from ' +
-        'the Eyring fit: their lineshape is fitted, but the rate could not ' +
-        'be determined from them.' : ''), nx ? 9000 : 5000);
+        'to look closely.' + (nx ? '  Dotted curves are spectra that are not ' +
+        'in the Eyring fit: killed by you, or with a rate that could not be ' +
+        'determined from them.' : ''), nx ? 9000 : 5000);
 }
 
 // Everything the page holds that is not the spectra or the results: the
@@ -1831,11 +1831,64 @@ $('#btn-save').onclick = async () => {
 // ---------------------------------------------------------- figures (step 4)
 // One line per column: "region: T, T, T" (bottom to top).  The region is its
 // number in the list or its name.
+// the file types the figure can be written in (the server checks them again)
+const FIG_FORMATS = ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'pdf', 'svg', 'eps', 'ps', 'webp'];
+
+// The figure specification: one line per column, and optional lines:
+// "font: 8" (size of the text in points), "format: png, pdf, svg" (the figure
+// is written once in each), "line: 1, 0.4, green" (thickness of the spectrum
+// and of the fit in points, then the colour of the fit, which can be left
+// out), "width: 3.5" or "width: 8.9 cm" (width of the figure, in inches
+// unless cm is written; it takes the place of the width chosen in the
+// list).  A region may be followed by the limits of its chemical-shift axis
+// and a tick step: "1, 8.40, 7.80, 0.1: 258, 268".
+// Returns {columns, font, formats, spectrum, fit, color, width}, width in
+// inches, an option being null when it is not given, or a message as a
+// string.
+function findFigureRegion(key) {
+  const k = String(key).trim();
+  if (/^\d+$/.test(k) && S.regions[+k - 1]) return S.regions[+k - 1];
+  return S.regions.find(r => r.name.trim().toLowerCase() === k.toLowerCase()) || null;
+}
 function parseFigureSpec(text) {
   const cols = [];
+  let font = null, formats = null, spectrum = null, fit = null, color = null, width = null;
   for (const raw of String(text || '').split('\n')) {
     const line = raw.trim();
     if (!line) continue;
+    const opt = line.match(/^(font|formats?|lines?|width)\s*[:;=]\s*(.*)$/i);
+    if (opt) {
+      const val = opt[2].trim(), word = opt[1].toLowerCase();
+      if (word === 'font') {
+        const n = Number(val.replace(/\s*pt$/i, ''));
+        if (!val || !isFinite(n) || n < 4 || n > 24) return `"${line}": font takes the size of the text in points, from 4 to 24 (font: 8)`;
+        font = n;
+      } else if (word === 'width') {
+        // inches unless cm is written
+        const w = val.match(/^(\d*\.?\d+)\s*(in|inch|inches|cm)?$/i);
+        const inches = w ? Number(w[1]) / ((w[2] || '').toLowerCase() === 'cm' ? 2.54 : 1) : NaN;
+        if (!isFinite(inches) || inches < 1 - 1e-9 || inches > 20 + 1e-9) return `"${line}": width takes the width of the figure, from 1 to 20 in, in inches or, written with cm, in centimetres (width: 3.5 or width: 8.9 cm)`;
+        width = inches;
+      } else if (word.startsWith('line')) {
+        // two numbers, the spectrum then the fit, and if wanted the colour
+        // of the fit.  One number alone is refused: it would not say which
+        // of the two lines it is for.
+        const how = `"${line}": line takes the thickness of the spectrum, then that of the fit (points, 0.1 to 5), and if wanted the colour of the fit (line: 1, 0.4 or line: 1, 0.4, green)`;
+        const fields = (val.includes(',') ? val.split(',') : val.split(/\s+/)).map(v => v.trim());
+        if (fields.length < 2 || fields.length > 3) return how;
+        const w = fields.slice(0, 2).map(v => v === '' ? NaN : Number(v.replace(/\s*pt$/i, '')));
+        if (w.some(v => !isFinite(v) || v < 0.1 || v > 5)) return how;
+        if (fields.length === 3 && (isFinite(Number(fields[2])) || !/^[#a-z][#a-z0-9:]*$/i.test(fields[2]))) return how;
+        spectrum = w[0]; fit = w[1];
+        color = fields.length === 3 ? fields[2].toLowerCase() : null;
+      } else {
+        const list = val.toLowerCase().split(/[,;\s]+/).map(v => v.replace(/^\./, '')).filter(Boolean);
+        const bad = list.find(v => !FIG_FORMATS.includes(v));
+        if (!list.length || bad !== undefined) return `"${line}": format takes one or more of ${FIG_FORMATS.join(', ')} (format: png, pdf)`;
+        formats = [...new Set(list)];
+      }
+      continue;
+    }
     const m = line.match(/^([^:;]+)[:;]\s*(.+)$/);
     if (!m) return `"${line}": write the region, a colon, then the temperatures`;
     const key = m[1].trim();
@@ -1853,27 +1906,61 @@ function parseFigureSpec(text) {
       cols.push({labels: temps, decimals: tcol[1] === undefined ? null : +tcol[1]});
       continue;
     }
-    let region = null;
-    if (/^\d+$/.test(key)) region = S.regions[+key - 1];
-    if (!region) region = S.regions.find(r => r.name.trim().toLowerCase() === key.toLowerCase());
+    // the region alone, or the region, the two limits of its axis in ppm
+    // and, if wanted, the tick step: "1, 8.40, 7.80, 0.1"
+    let region = findFigureRegion(key), xlim = null, tick = null;
+    if (!region && key.includes(',')) {
+      const parts = key.split(',').map(v => v.trim());
+      for (const n of [3, 2]) {
+        if (parts.length <= n) continue;
+        const tail = parts.slice(-n), nums = tail.map(Number);
+        const r = findFigureRegion(parts.slice(0, -n).join(','));
+        if (!r || tail.some(v => v === '') || nums.some(v => !isFinite(v))) continue;
+        if (nums[0] === nums[1]) return `"${key}": the two limits of the axis must differ`;
+        if (n === 3 && !(nums[2] > 0)) return `"${key}": the tick step must be a positive number of ppm`;
+        if (n === 3 && Math.abs(nums[0] - nums[1]) / nums[2] > 60) return `"${key}": that tick step makes more than 60 ticks between the limits`;
+        region = r; xlim = [Math.max(nums[0], nums[1]), Math.min(nums[0], nums[1])]; tick = n === 3 ? nums[2] : null;
+        break;
+      }
+      if (!region) return `"${key}": after the region, write the two limits of its axis in ppm and, if wanted, the tick step (1, 8.40, 7.80, 0.1)`;
+    }
     if (!region) return `"${key}": no such region (use its number, 1 = the first, or its name; T for a column of temperatures)`;
-    cols.push({region: region.name, temps, hide});
+    cols.push({region: region.name, temps, hide, xlim, tick});
   }
   if (!cols.some(c => c.region)) return 'Write at least one region column.';
-  return cols;
+  return {columns: cols, font, formats, spectrum, fit, color, width};
 }
 
 $('#btn-figure').onclick = async () => {
   const out = $('#figout'); out.className = 'out';
   const img = $('#figpreview'); img.hidden = true;
-  if (!S.job) { out.textContent = 'Fit all regions first: the figure shows the fitted spectra.'; out.classList.add('err'); return; }
-  const cols = parseFigureSpec($('#figspec').value);
-  if (typeof cols === 'string') { out.textContent = cols; out.classList.add('err'); return; }
+  // The figure needs fitted spectra: those of the fit just made, or those a
+  // session was saved with.  A session opened from its file has no fit on
+  // the server, so the fitted curves it holds go with the request (only the
+  // spectra asked for); the server draws from its own fit when it has one.
+  if (!S.job && !(S.results && S.results.length)) { out.textContent = 'Fit all regions first: the figure shows the fitted spectra.'; out.classList.add('err'); return; }
+  const spec = parseFigureSpec($('#figspec').value);
+  if (typeof spec === 'string') { out.textContent = spec; out.classList.add('err'); return; }
+  const columns = spec.columns.map(c => {
+    if (!c.region) return c;
+    const res = (S.results || []).find(r => r.region === c.region);
+    const curves = ((res && res.panels) || [])
+      .filter(p => p.ppm && p.fit && c.temps.some(T => Math.abs(p.T - T) <= 0.3))
+      .map(p => ({T: p.T, ppm: p.ppm, data: p.data, fit: p.fit}));
+    return Object.assign({}, c, {curves});
+  });
   out.textContent = 'Drawing …';
   try {
-    const j = await api('/api/figure', {job: S.job, columns: cols, width_in: +$('#figwidth').value,
+    // a width line in the specification takes the place of the list's choice
+    const j = await api('/api/figure', {job: S.job, columns, width_in: spec.width != null ? spec.width : +$('#figwidth').value,
+                                        font: spec.font, formats: spec.formats,
+                                        spectrum: spec.spectrum, fit: spec.fit, color: spec.color,
                                         outdir: $('#outdir').value, name: $('#figname').value.trim() || 'figure_stack.png'});
-    out.textContent = 'Saved ' + j.file + (j.missing && j.missing.length ? '. Not in the fit (skipped): ' + j.missing.join(', ') : '');
+    // every file written: the first with its folder, the others by name
+    const more = (j.files || []).slice(1).map(f => f.split(/[\\/]/).pop());
+    out.textContent = 'Saved ' + j.file + (more.length ? ' and, next to it, ' + more.join(', ') : '')
+      + (j.from_saved ? (S.job ? ' (drawn from the results shown on the page)' : ' (drawn from the results saved with the session)') : '')
+      + (j.missing && j.missing.length ? '. Not in the fit (skipped): ' + j.missing.join(', ') : '');
     out.classList.add(j.missing && j.missing.length ? 'warn' : 'ok');
     img.src = 'data:image/png;base64,' + j.png; img.hidden = false;
     img.title = 'double-click to open ' + j.file + ' in your image viewer';
@@ -2691,7 +2778,8 @@ function drawPanels(id, r) {
                       (p.r2 === undefined ? '' :
                        ` · 1/T₂ = ${sig(p.r2, 3)} s⁻¹ (${
                          p.fwhm_hz.toFixed(2)} Hz)`) +
-                      (p.used === false ? '<br><span style="font-size:10px">excluded from the Eyring fit: k not identifiable here</span>' : ''),
+                      (p.killed ? '<br><span style="font-size:10px">killed: left out of the fit, shown for information</span>'
+                       : p.used === false ? '<br><span style="font-size:10px">excluded from the Eyring fit: k not identifiable here</span>' : ''),
                 font: {size: 11,
                        color: p.used === false ? '#8a8a84' : '#1c1c1a'}},
         xaxis: {autorange: 'reversed', title: {text: 'ppm', font: {size: 9}},

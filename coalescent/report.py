@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 
 import numpy as np
 
@@ -879,9 +880,9 @@ def _t_label(T, dec=None):
 def _fit_trace(fit, T):
     """(ppm, data, fit) of the spectrum at T for this region, from the model
     that fitted it, or None when the region has no such spectrum."""
-    m1 = fit.model_independent
-    i = int(np.argmin(np.abs(np.asarray(m1.T, float) - float(T))))
-    if abs(float(m1.T[i]) - float(T)) > 0.3:
+    Tall = np.asarray(fit.theta_independent_T, float)
+    i = int(np.argmin(np.abs(Tall - float(T))))
+    if abs(float(Tall[i]) - float(T)) > 0.3:
         return None
     m = fit.model
     midx = list(getattr(m, "_Tidx", np.flatnonzero(fit.used_mask)))
@@ -889,31 +890,285 @@ def _fit_trace(fit, T):
         j = midx.index(i)
         yfit, _ = m.predict(fit.theta_eyring, j)
         return np.asarray(m.ppm[j]), np.asarray(m.y[j]), np.asarray(yfit)
-    yfit, _ = m1.predict(fit.theta_independent, i)
-    return np.asarray(m1.ppm[i]), np.asarray(m1.y[i]), np.asarray(yfit)
+    mi, thi, ji = fit.tab(i)          # a killed spectrum has a fit of its own
+    yfit, _ = mi.predict(thi, ji)
+    return np.asarray(mi.ppm[ji]), np.asarray(mi.y[ji]), np.asarray(yfit)
 
 
-def plot_stack_figure(columns, outpath, width_in=3.3):
+# ---- the stack figure of step 4 --------------------------------------------
+# Two options beside the columns: the size of the text and the file types the
+# figure is written in.  Both are optional; without them the figure is what
+# it always was, Arial 9 pt in one PNG file.
+FIGURE_FORMATS = ("png", "jpg", "jpeg", "tif", "tiff", "pdf", "svg", "eps", "ps", "webp")
+FIGURE_FONT = 9.0
+FIGURE_FONT_RANGE = (4.0, 24.0)
+FIGURE_LINES = (1.0, 0.4, "crimson")  # the spectrum and the fit drawn over it, in points; the colour of the fit
+FIGURE_LINE_RANGE = (0.1, 5.0)
+FIGURE_WIDTH = 3.3                    # inches: one journal column
+FIGURE_WIDTH_RANGE = (1.0, 20.0)      # inches
+FIGURE_MAX_TICKS = 60
+_SAVE_KW = {"jpg": {"pil_kwargs": {"quality": 95}}, "jpeg": {"pil_kwargs": {"quality": 95}},
+            "tif": {"pil_kwargs": {"compression": "tiff_lzw"}},
+            "tiff": {"pil_kwargs": {"compression": "tiff_lzw"}}}
+
+
+def figure_options(name=None, font=None, formats=None):
+    """The options of the stack figure, checked: ``(stem, font, formats)``.
+
+    ``name`` is the file name asked for; an extension that is one of
+    FIGURE_FORMATS is taken off it and, when no format is asked for, is the
+    format (so ``figure_stack.png`` and ``figure_stack`` both give a PNG, as
+    before).  ``font`` is the size of the text in points (9 when None).
+    ``formats`` is a list, or a string with commas or spaces, of the file
+    types to write (PNG when None or empty); a format named twice is written
+    once.  A ValueError carries a message for the user."""
+    name = os.path.basename(str(name or "").strip()) or "figure_stack.png"
+    stem, ext = os.path.splitext(name)
+    ext = ext[1:].lower()
+    if ext not in FIGURE_FORMATS or not stem:
+        stem, ext = name, ""
+    if isinstance(formats, str):
+        formats = re.split(r"[,;\s]+", formats)
+    out = []
+    for f in formats or []:
+        f = str(f).strip().lower().lstrip(".")
+        if not f:
+            continue
+        if f not in FIGURE_FORMATS:
+            raise ValueError(f'format: "{f}" is not a file type the figure can be written in '
+                             f"(use {', '.join(FIGURE_FORMATS)})")
+        if f not in out:
+            out.append(f)
+    if not out:
+        out = [ext or "png"]
+    lo, hi = FIGURE_FONT_RANGE
+    if font is None or (isinstance(font, str) and not font.strip()):
+        size = FIGURE_FONT
+    else:
+        try:
+            size = float(font)
+        except (TypeError, ValueError):
+            size = float("nan")
+        if not (lo <= size <= hi):                      # false for nan as well
+            raise ValueError(f"font: the size of the text in points, from {lo:g} to {hi:g}")
+    return stem, size, out
+
+
+def figure_lines(spectrum=None, fit=None, color=None):
+    """The two lines of the stack figure, checked: the thickness in points of
+    the spectrum (1 when None) and of the fit drawn over it (0.4 when None),
+    and the colour of the fit (the red it always had when None; a colour
+    name such as ``green``, or ``#rrggbb``).  A ValueError carries a message
+    for the user."""
+    from matplotlib.colors import is_color_like
+    lo, hi = FIGURE_LINE_RANGE
+    out = []
+    for word, value, default in (("spectrum", spectrum, FIGURE_LINES[0]),
+                                 ("fit", fit, FIGURE_LINES[1])):
+        if value is None or (isinstance(value, str) and not value.strip()):
+            out.append(default)
+            continue
+        try:
+            w = float(value)
+        except (TypeError, ValueError):
+            w = float("nan")
+        if not (lo <= w <= hi):
+            raise ValueError(f"line: the thickness of the {word} in points, from {lo:g} to {hi:g}")
+        out.append(w)
+    if color is None or not str(color).strip():
+        out.append(FIGURE_LINES[2])
+    else:
+        c = str(color).strip().lower()
+        if not is_color_like(c):
+            raise ValueError(f'line: "{color}" is not a colour (use a name such as red, green '
+                             "or blue, or #rrggbb)")
+        out.append(c)
+    return tuple(out)
+
+
+def figure_width(width=None):
+    """The width of the stack figure in inches, checked.  ``width`` is a
+    number of inches, or text: a number alone or followed by ``in`` is in
+    inches, followed by ``cm`` in centimetres ("8.9 cm").  None gives 3.3 in,
+    one journal column.  A ValueError carries a message for the user."""
+    lo, hi = FIGURE_WIDTH_RANGE
+    how = (f"width: the width of the figure, from {lo:g} to {hi:g} in, in inches or, "
+           "written with cm, in centimetres (width: 3.5 or width: 8.9 cm)")
+    if width is None or (isinstance(width, str) and not width.strip()):
+        return FIGURE_WIDTH
+    scale = 1.0
+    if isinstance(width, str):
+        m = re.fullmatch(r"\s*([0-9]*\.?[0-9]+)\s*(in|inch|inches|cm)?\s*", width, re.I)
+        if not m:
+            raise ValueError(how)
+        width = m.group(1)
+        if (m.group(2) or "").lower() == "cm":
+            scale = 1.0 / 2.54
+    try:
+        w = float(width) * scale
+    except (TypeError, ValueError):
+        raise ValueError(how) from None
+    if not (lo - 1e-9 <= w <= hi + 1e-9):
+        raise ValueError(how)
+    return w
+
+
+def _column_name(col):
+    """The name of the region a column shows."""
+    return col.get("name") or col["fit"].model.spec.name
+
+
+def _column_trace(col, T):
+    """(ppm, data, fit) of the spectrum at T for a region column, or None when
+    the region has none.  From the fit when the column carries one; otherwise
+    from its "curves", the fitted curves a saved session holds for the region:
+    dicts with T, ppm, data and fit, of which the one recorded at T is taken."""
+    if "fit" in col:
+        return _fit_trace(col["fit"], T)
+    best = None
+    for c in col.get("curves") or []:
+        d = abs(float(c["T"]) - float(T))
+        if d <= 0.3 and (best is None or d < best[0]):
+            best = (d, c)
+    if best is None:
+        return None
+    c = best[1]
+    return (np.asarray(c["ppm"], float), np.asarray(c["data"], float),
+            np.asarray(c["fit"], float))
+
+
+def _column_axis(col):
+    """The chemical-shift axis asked for a region column, checked:
+    ``((downfield, upfield), step)``, each None when not asked for.  ``xlim``
+    holds the two limits in ppm, in either order; ``tick`` the distance
+    between ticks."""
+    xlim, tick = col.get("xlim"), col.get("tick")
+    name = _column_name(col)
+    lim = step = None
+    if xlim is not None:
+        try:
+            a, b = (float(v) for v in xlim)
+        except (TypeError, ValueError):
+            a = b = float("nan")
+        if not (np.isfinite(a) and np.isfinite(b)) or a == b:
+            raise ValueError(f"{name}: the limits of the axis are two different chemical shifts in ppm")
+        lim = (max(a, b), min(a, b))
+    if tick is not None:
+        try:
+            step = float(tick)
+        except (TypeError, ValueError):
+            step = float("nan")
+        if not (np.isfinite(step) and step > 0):
+            raise ValueError(f"{name}: the tick step is a positive number of ppm")
+        if lim is not None and (lim[0] - lim[1]) / step > FIGURE_MAX_TICKS:
+            raise ValueError(f"{name}: a tick every {step:g} ppm from {lim[0]:g} to {lim[1]:g} ppm "
+                             f"makes more than {FIGURE_MAX_TICKS} ticks")
+    return lim, step
+
+
+def _tick_decimals(step):
+    """Decimals a tick label needs for this step: 0.1 -> 1, 0.05 -> 2, 1 -> 0."""
+    from decimal import Decimal
+    return max(0, min(6, -Decimal(repr(float(step))).normalize().as_tuple().exponent))
+
+
+def _stack_rc(font):
+    """The publication settings at this font size.  In the vector formats the
+    text stays text (not outlines), so it can be edited in a drawing program."""
+    rc = dict(PUB_RC)
+    for key in ("font.size", "axes.labelsize", "xtick.labelsize", "ytick.labelsize",
+                "legend.fontsize"):
+        rc[key] = font
+    rc.update({"svg.fonttype": "none", "pdf.fonttype": 42, "ps.fonttype": 42})
+    return rc
+
+
+def write_stack_figure(columns, outdir, name=None, width_in=None, font=None, formats=None,
+                       spectrum=None, fit=None, color=None):
+    """The stack figure (see ``_draw_stack`` for ``columns``) written to
+    ``outdir`` once in every format asked for, as ``<stem>.<format>``; the
+    options are those of ``figure_options``, ``figure_lines`` and
+    ``figure_width`` (``width_in``: 3.3 in when None).  Returns a dict: ``files``, the
+    paths written, in the order asked for; ``png``, the figure as PNG bytes
+    for a preview (the PNG file itself when one was written); ``missing``,
+    the temperatures that had no spectrum, per region column."""
+    import io
+    stem, font, formats = figure_options(name, font, formats)
+    lines = figure_lines(spectrum, fit, color)
+    width_in = figure_width(width_in)
+    files, png = [], None
+    with plt.rc_context(_stack_rc(font)):
+        fig, missing = _draw_stack(columns, width_in, font, lines)
+        try:
+            for fmt in formats:
+                path = os.path.join(outdir, f"{stem}.{fmt}")
+                fig.savefig(path, format=fmt, **_SAVE_KW.get(fmt, {}))
+                files.append(path)
+            if "png" in formats:
+                with open(files[formats.index("png")], "rb") as fh:
+                    png = fh.read()
+            else:
+                buf = io.BytesIO()
+                fig.savefig(buf, format="png")
+                png = buf.getvalue()
+        finally:
+            plt.close(fig)
+    return {"files": files, "png": png, "missing": missing}
+
+
+def plot_stack_figure(columns, outpath, width_in=None, font=None, spectrum=None, fit=None,
+                      color=None):
+    """The stack figure in one file, ``outpath``, whose extension gives the
+    format.  Returns the temperatures that had no spectrum, per region
+    column."""
+    font = figure_options(None, font)[1]
+    lines = figure_lines(spectrum, fit, color)
+    width_in = figure_width(width_in)
+    with plt.rc_context(_stack_rc(font)):
+        fig, missing = _draw_stack(columns, width_in, font, lines)
+        try:
+            fig.savefig(outpath)
+        finally:
+            plt.close(fig)
+    return missing
+
+
+def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
     """Publication stack of fitted spectra: one column per region, the
     chosen temperatures bottom to top, data in black, fit in red, the
     temperature at the left of each trace.  ``columns`` is a list of dicts:
     {"fit": RegionFit, "temps": [T, ...], "hide": [bool, ...]} for a region
     column (a hidden entry gets no label), or {"labels": [T, ...]} for a
     narrow column carrying only the temperatures, in which case no spectrum
-    is labelled.  Every trace is scaled to its own fitted maximum; each
-    region column has its own reversed ppm axis and no vertical axis.
-    Returns the temperatures that had no spectrum, per region column."""
+    is labelled.  In place of "fit" a region column may carry "name" and
+    "curves", the fitted curves a saved session holds (see ``_column_trace``),
+    so that a figure can be made from a session without fitting again.  A
+    region column may also carry "xlim", the two limits of
+    its chemical-shift axis in ppm, and "tick", the distance between its
+    ticks; without them the axis spans the region and the ticks are chosen
+    automatically.  Every trace is scaled to its own fitted maximum (the
+    highest point shown, when limits cut the region); each region column has
+    its own reversed ppm axis and no vertical axis.  ``font`` is the size of
+    the text in points, ``lines`` the thickness of the spectrum, that of the
+    fit and the colour of the fit.  To be called with the settings of ``_stack_rc(font)`` in force, and
+    they must still be when the figure is saved.  Returns the figure and the
+    temperatures that had no spectrum, per region column."""
+    # the axes asked for are checked before a figure exists
+    axis = [(None, None) if "labels" in c else _column_axis(c) for c in columns]
     ncol = max(len(columns), 1)
     nmax = max((len(c.get("temps") or c.get("labels") or []) for c in columns), default=1)
-    height = 0.50 * max(nmax, 2) + 0.55
+    # 0.55 in below the traces holds the tick labels and the axis label at
+    # 9 pt: two lines of text, which grow or shrink with the font
+    height = 0.50 * max(nmax, 2) + 0.55 + 2.4 * (font - FIGURE_FONT) / 72.0
     label_col = any("labels" in c for c in columns)
     ratios = [0.16 if "labels" in c else 1.0 for c in columns]
     gap = 1.35
+    lw_data, lw_fit, fit_color = lines
     missing = []
-    with plt.rc_context(PUB_RC):
-        fig, axes = plt.subplots(1, ncol, figsize=(float(width_in), height),
-                                 squeeze=False, gridspec_kw={"width_ratios": ratios})
-        for ax, col in zip(axes[0], columns):
+    fig, axes = plt.subplots(1, ncol, figsize=(float(width_in), height),
+                             squeeze=False, gridspec_kw={"width_ratios": ratios})
+    try:
+        for ax, col, (lim, step) in zip(axes[0], columns, axis):
             if "labels" in col:
                 # temperatures only, at the heights of the traces beside
                 # them, left-aligned; the column is made exactly as wide as
@@ -922,16 +1177,16 @@ def plot_stack_figure(columns, outpath, width_in=3.3):
                 for n, T in enumerate(col["labels"]):
                     ax.text(0.0, n * gap + 0.05, _t_label(T, dec),
                             transform=ax.get_yaxis_transform(), ha="left",
-                            va="bottom", fontsize=9)
+                            va="bottom", fontsize=font)
                 ax.set_xlim(0, 1)
                 ax.set_ylim(-0.15, (len(col["labels"]) - 1) * gap + 1.2)
                 ax.axis("off")
                 continue
-            fit, temps = col["fit"], col["temps"]
+            temps = col["temps"]
             hide = list(col.get("hide") or [False] * len(temps))
             lost, traces = [], []
             for T, h in zip(temps, hide):
-                tr = _fit_trace(fit, T)
+                tr = _column_trace(col, T)
                 if tr is None:
                     lost.append(T)
                     continue
@@ -941,22 +1196,43 @@ def plot_stack_figure(columns, outpath, width_in=3.3):
                 # scale by the fitted curve, not the data: a noise spike is
                 # not the height of the signal
                 base = float(np.median(yf))
-                top = float(np.max(yf) - base) or 1.0
+                if lim is not None:
+                    # only what lies between the limits is drawn, and it is
+                    # scaled to its own highest point; the baseline is still
+                    # that of the whole region
+                    # (half a unit of the fifth decimal of slack: a session
+                    # holds its curves rounded there, and a point sitting on a
+                    # limit must be in or out the same way from either source)
+                    keep = (x <= lim[0] + 5e-6) & (x >= lim[1] - 5e-6)
+                    if int(keep.sum()) < 2:
+                        raise ValueError(
+                            f"{_column_name(col)}: no data between {lim[0]:g} and {lim[1]:g} ppm "
+                            f"(the region runs from {float(x.max()):.3f} to {float(x.min()):.3f} ppm)")
+                    x, yd, yf = x[keep], yd[keep], yf[keep]
+                top = float(np.max(yf) - base)
+                if not top > 0:
+                    top = 1.0
                 off = n * gap
                 # the experimental trace must stay visible under the fit, as
                 # on the page: black wider than the red line drawn over it
-                ax.plot(x, (yd - base) / top + off, color="black", lw=1.0, zorder=2)
-                ax.plot(x, (yf - base) / top + off, color="crimson", lw=0.4, zorder=3)
+                ax.plot(x, (yd - base) / top + off, color="black", lw=lw_data, zorder=2)
+                ax.plot(x, (yf - base) / top + off, color=fit_color, lw=lw_fit, zorder=3)
                 xlo, xhi = min(xlo, float(x.min())), max(xhi, float(x.max()))
                 if not h and not label_col:
                     # behind the traces: a white box in front of them cut a
                     # notch out of the baseline where the label sat
                     ax.text(0.02, off + 0.05, _t_label(T),
                             transform=ax.get_yaxis_transform(),
-                            ha="left", va="bottom", fontsize=9, zorder=1)
+                            ha="left", va="bottom", fontsize=font, zorder=1)
             if np.isfinite(xlo):
                 ax.set_xlim(xhi, xlo)
                 ax.set_ylim(-0.15, (len(traces) - 1) * gap + 1.2)
+            if lim is not None:
+                ax.set_xlim(*lim)
+            if step is not None:
+                from matplotlib.ticker import FormatStrFormatter, MultipleLocator
+                ax.xaxis.set_major_locator(MultipleLocator(step))
+                ax.xaxis.set_major_formatter(FormatStrFormatter(f"%.{_tick_decimals(step)}f"))
             ax.set_yticks([])
             for side in ("left", "right", "top"):
                 ax.spines[side].set_visible(False)
@@ -981,19 +1257,50 @@ def plot_stack_figure(columns, outpath, width_in=3.3):
                 if "labels" in col:
                     px = max((t.get_window_extent(ren).width for t in ax.texts), default=0.0)
                     wlab[i] = px / (fig.dpi * float(width_in)) + 0.2 / 25.4 / float(width_in)
-            n_reg = sum(1 for c in columns if "fit" in c)
-            n_gaps = sum(1 for i in range(1, ncol) if "labels" not in columns[i - 1])
-            w_reg = (right - left - sum(wlab.values()) - gap * n_gaps) / max(n_reg, 1)
+            # An axis whose limits or ticks were asked for usually has a tick
+            # at each end, and its label reaches past the column: how far, in
+            # pixels, to the left and to the right.
+            over = {}
+            for i, ax in enumerate(axes[0]):
+                if axis[i] == (None, None):
+                    continue
+                box = ax.get_window_extent(ren)
+                hi, lo = max(ax.get_xlim()), min(ax.get_xlim())
+                eps = 1e-6 * (hi - lo)
+                ext = [t.label1.get_window_extent(ren) for t in ax.xaxis.get_major_ticks()
+                       if lo - eps <= t.get_loc() <= hi + eps and t.label1.get_text()]
+                over[i] = (max([box.x0 - e.x0 for e in ext] + [0.0]),
+                           max([e.x1 - box.x1 for e in ext] + [0.0]))
+            n_reg = sum(1 for c in columns if "labels" not in c)
+            # the space before column i: none after a column of temperatures,
+            # 2 mm otherwise, more where two end labels would run into each other
+            gaps = [0.0] * ncol
+            for i in range(1, ncol):
+                if "labels" in columns[i - 1]:
+                    continue
+                gaps[i] = gap
+                if over and "labels" not in columns[i]:
+                    need = (over.get(i - 1, (0.0, 0.0))[1] + over.get(i, (0.0, 0.0))[0]) \
+                        / (fig.dpi * float(width_in)) + 1.0 / 25.4 / float(width_in)
+                    gaps[i] = max(gap, need)
+            if over:
+                w_reg = (right - left - sum(wlab.values()) - sum(gaps)) / max(n_reg, 1)
+            else:
+                n_gaps = sum(1 for i in range(1, ncol) if "labels" not in columns[i - 1])
+                w_reg = (right - left - sum(wlab.values()) - gap * n_gaps) / max(n_reg, 1)
+            if w_reg * float(width_in) < 0.3:
+                raise ValueError(f"width: {float(width_in):.3g} in is too narrow for {n_reg} "
+                                 f"column{'s' if n_reg != 1 else ''} of spectra: give the figure more width")
             x = left
             for i, ax in enumerate(axes[0]):
-                if i > 0 and "labels" not in columns[i - 1]:
-                    x += gap
+                x += gaps[i]
                 w = wlab.get(i, w_reg)
                 ax.set_position([x, bottom, w, height])
                 x += w
-        fig.savefig(outpath)
+    except Exception:
         plt.close(fig)
-    return missing
+        raise
+    return fig, missing
 
 
 def plot_stack(specs, outpath, windows=None):
@@ -1050,11 +1357,19 @@ def summarise(fit, tmc=None, units=None, r2sens=None) -> str:
     Tall = fit.theta_independent_T
     dg = dg_from_k(Tall, fit.k_per_T)
     used = set(np.round(fit.diagnostics.get("temperatures_used_K", Tall), 4))
+    dead = _killed_mask(fit)
     for i in range(len(Tall)):
-        flag = "" if round(float(Tall[i]), 4) in used else "   (excluded)"
+        flag = ("" if round(float(Tall[i]), 4) in used else
+                "   (killed: not in the fit)" if dead[i] else "   (excluded)")
         add(f"    {Tall[i]:8.2f} {fit.k_per_T[i]:12.4g} "
             f"{fit.k_err[i]:10.3g}  {u.fe(dg[i]):>16} "
             f"{fit.rmse[i]:9.3g}{flag}")
+    if dead.any():
+        add("    killed spectra are left out of the fit altogether, as if they "
+            "were not in the data;")
+        add("    their rates above come from a fit of each one alone, with the "
+            "shifts and widths")
+        add("    of the others held, and are shown for information only")
     add("")
     add(f"  ACTIVATION PARAMETERS  [{r.source}]")
     add(f"    dH! = {u.fe(r.dH):>8} ± {u.ee(r.dH_err)} {u.energy}")
@@ -1146,8 +1461,11 @@ def summarise(fit, tmc=None, units=None, r2sens=None) -> str:
     warn, note = [], []
     mis = fit.diagnostics.get("max_misfit")
     if mis is not None and np.isfinite(mis) and mis > 3.0:
-        ratios = np.array(fit.diagnostics.get("misfit_ratio") or [])
-        worst = Tall[int(np.nanargmax(ratios))] if ratios.size else float("nan")
+        ratios = np.array(fit.diagnostics.get("misfit_ratio") or [], float)
+        if ratios.size == np.size(Tall):          # the retained spectra only
+            ratios = np.where(_killed_mask(fit), np.nan, ratios)
+        worst = (Tall[int(np.nanargmax(ratios))]
+                 if ratios.size and np.isfinite(ratios).any() else float("nan"))
         ncpl = sum(len(s.couplings or []) for s in m.spec.sites)
         stated = [str(getattr(s, "multiplicity", "") or "").strip().lower()
                   for s in m.spec.sites]

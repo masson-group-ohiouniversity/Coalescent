@@ -1,6 +1,6 @@
 # Coalescent — user manual
 
-Version 1.0.0. Coalescent fits exchange-broadened NMR lineshapes recorded at
+Version 1.0.1. Coalescent fits exchange-broadened NMR lineshapes recorded at
 several temperatures and returns the activation parameters ΔH‡, ΔS‡ and ΔG‡
 of the exchange. When the exchanging sites are unequally populated it also
 returns the ground-state ΔH°, ΔS° and ΔG° from the same spectra, and the
@@ -249,7 +249,13 @@ A region tab shows, from the top:
   soon as one is killed, revived or forced the boxes show the regression over
   the points shown, with a note saying so. Press *Fit all regions* again and the
   lineshape fit is rebuilt without the killed spectra; it then applies again,
-  and the killed points stay on the plot as open circles.
+  and the killed points stay on the plot as open circles. A killed spectrum
+  is a removed spectrum: the refit gives exactly what the same data without
+  it give, because the killed spectrum takes no part in anything the spectra
+  share (the chemical shifts and their drift, the Gaussian width, the
+  linewidths, the starting values). It is then fitted on its own, as if it
+  alone were put back with everything of the retained spectra frozen, only
+  so that its rate and its fitted line can still be shown.
 - The **rate constants** table. Struck-through rows are temperatures where k
   is not identifiable (deep in slow or fast exchange, or a spectrum the model
   cannot describe); they are excluded from the Eyring analysis and not
@@ -288,6 +294,15 @@ A **link group** tab shows the same cards for the pooled fit, every region's
 rates on one Eyring plot, and a region-by-region table of how far each
 region's own rates sit from the common line.
 
+The regions of a link group are also reported in one direction. Which signal
+is called A is a convention, and a region whose A is the other conformer
+would give ΔH°, ΔS° and ΔG° of the opposite sign and the barrier of the
+reverse step. Such a region is recognised from its populations and fitted
+with its two sites in the other order, so that every region of the group runs
+the way the first one does; a note on its tab says so. Regions without a link
+group are not compared with one another: each keeps the direction of its own
+labels, and there is no pooled result.
+
 ### Step 4 — Figures
 
 A publication stack of fitted spectra, one column per region: data in black,
@@ -308,6 +323,42 @@ decimal, `T, 0:` with none). Choose the width (3.3 in for one journal column,
 results folder and previewed; double-click the preview to open the file. A
 temperature a region was not fitted at is skipped and named. The specification
 is saved with the session.
+
+A session opened from its file needs no new fit for this: the figure is drawn
+from the fitted spectra saved with it, and the page says so.
+
+The chemical-shift axis of a region can be set after its number or name: the
+downfield limit, the upfield limit and, if wanted, the distance between ticks,
+all in ppm.
+
+```
+1, 8.40, 7.80, 0.1: 258, 268, 278
+```
+
+draws region 1 from 8.40 to 7.80 ppm with a tick every 0.1 ppm. Only what lies
+between the limits is drawn, each trace scaled to its highest fitted point
+there. Limits wider than the region leave the ends empty: a region holds no
+data outside its window. Without them the axis spans the region.
+
+Four more lines are optional, anywhere in the specification:
+
+```
+font: 8
+line: 1, 0.4, green
+width: 3.5
+format: png, pdf, svg
+```
+
+`font` is the size of the text in points (9 without the line). `line` gives
+the thickness of the spectrum, then that of the fit, in points, and the colour
+of the fit (1, 0.4 and red without the line). The colour can be left out, as
+in `line: 1, 0.4`; the two thicknesses go together. `width` is the width of
+the figure in inches, from 1 to 20, or in centimetres when written with the
+unit, as in `width: 8.9 cm`; it takes the place of the width chosen in the
+list. `format` names the file types, and the figure is written once in each,
+under the file name with that extension: png, jpg, tif, pdf, svg, eps, ps or
+webp (png without the line). In pdf, svg and eps the text stays text, so the
+figure can still be edited in a drawing program.
 
 <div class="figrow">
 <figure>
@@ -447,7 +498,7 @@ Per region, with the region's name as prefix:
 </figure>
 </div>
 
-Plus `summary.txt` (the text report of every region, with the warnings and the error budget),
+Plus `summary.txt` (the text report of every region and of every link group, with the warnings and the error budget),
 `all_results.json`, `stack.png` (command line), `group_*` figures for link
 groups, `figure_stack.png` or the name you chose (step 4), and
 `coalescent_session.json`, which reopens the analysis in the interface. JSON
@@ -520,6 +571,10 @@ through the examples and compares every box and every error-budget row it
 shows with the files save writes, as fitted, after the thermocouple inputs
 change, with each Eyring line chosen and with points killed; and the page's
 save with the command line's results.
+`python tests/test_kill_equals_remove.py` checks that killing spectra gives
+exactly the analysis of the same data without them, and
+`python tests/test_second_start_watch.py` the rule that gives up a second
+start of the tab-by-tab fit that cannot catch up with the first.
 
 ## 8. Limits and notes
 

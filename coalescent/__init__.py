@@ -10,4 +10,4 @@ for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS",
     _os.environ.setdefault(_v, "1")
 del _os, _v
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"

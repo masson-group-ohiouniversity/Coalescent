@@ -800,7 +800,7 @@ class RegionModel:
 
         Returns an ``(n_par, k)`` array, empty when there is no such freedom.
         """
-        if not self.spec.fit_shift_offset:
+        if not self.spec.fit_shift_offset or getattr(self, "_raw_offsets", False):
             return np.zeros((self.p0.size, 0))
         cols = [f"shift_off[{i}]" for i in range(self.nT)]
         if any(c not in self.index for c in cols):
@@ -827,6 +827,11 @@ class RegionModel:
             return np.zeros(self.nT)
         raw = np.array([theta[self.index[f"shift_off[{i}]"]]
                         for i in range(self.nT)])
+        # A spectrum fitted on its own with the site shifts held (a killed
+        # spectrum, see fitting._fit_killed_tab): nothing else describes its
+        # rigid shift, so the offset is taken as it is.
+        if getattr(self, "_raw_offsets", False):
+            return raw
         if self.nT < 3:
             return raw - raw.mean()
         A = np.column_stack([np.ones(self.nT), self.T - self.T.mean()])

@@ -15,7 +15,14 @@ description is in [MANUAL.md](MANUAL.md).
    scan ran with the *initial* chemical shifts, so once the shared parameters
    are optimised k is rescanned on a finer grid at every temperature and
    refined again. Without that a single temperature can be left in a local
-   minimum, showing up as one point far off the Eyring line. Amplitude,
+   minimum, showing up as one point far off the Eyring line. Where the
+   shifts are allowed to drift with temperature the stage is fitted once
+   more from a start in which the drift is held, then released, because a
+   free drift can absorb a wrong k; that second fit replaces the first only
+   if it ends at a lower χ². It is given up as soon as, at its present pace,
+   it could not get below the first fit with all the iterations it has left
+   (checked every 20 iterations, twice in a row); a second fit that is
+   already below the first is never interrupted. Amplitude,
    zero-order phase and the polynomial baseline are not nonlinear parameters:
    they are eliminated exactly at every step by variable projection (the
    design matrix carries absorption and dispersion components plus baseline
@@ -52,7 +59,15 @@ description is in [MANUAL.md](MANUAL.md).
    that fail are reported but excluded from the Eyring analysis; the analysis
    needs at least four. A spectrum with no signal in the window (below 5 % of
    the others) is set aside, and so is one the model cannot describe at all
-   (residual more than twenty times the others').
+   (residual more than twenty times the others'). A spectrum killed by hand
+   in the graphical interface is treated differently from all of these: it
+   is taken out before anything is fitted, so the analysis is exactly that
+   of the same data without it. The spectra share their chemical shifts,
+   the drift of those shifts, the Gaussian width and the smoothness of
+   1/T₂, and a killed spectrum left in the per-temperature stage would still
+   act on the others through them. It is fitted afterwards on its own, with
+   the shared quantities held and its 1/T₂ tied to that of its retained
+   neighbours, only so that its rate can be displayed.
 6. **Rescue from the trend.** Near coalescence the per-temperature fit has
    two minima, the true rate and a fully averaged line with 1/T₂ bent to
    reproduce the width. A temperature that landed in the wrong one is seeded
@@ -336,4 +351,8 @@ it shows -- the boxes, every row of every error budget, for each choice of
 Eyring line, after the thermocouple inputs change and with points killed --
 with the results files that save writes, and the page's save with the
 command line's; the two paths share one recipe and must agree to the last
-digit shown.
+digit shown. `tests/test_kill_equals_remove.py` analyses the tutorial data
+twice, once with some spectra killed and once with those spectra taken out
+of the data, and requires every result for the retained spectra to be
+identical, not merely close. `tests/test_second_start_watch.py` checks the
+rule that gives up a hopeless second start of the tab-by-tab stage.

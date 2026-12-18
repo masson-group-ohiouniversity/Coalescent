@@ -35,8 +35,8 @@ from coalescent.fitting import (link_regions, fit_region, r2_sensitivity,
 from coalescent.model import RegionModel, RegionSpec, SiteSpec
 from coalescent.multiplicity import couplings_from, n_lines, parse_multiplicity
 from coalescent.units import get as get_units
-from coalescent.report import (budgets_text, dg_from_k, plot_stack_figure, summarise,
-                         write_outputs, write_group_outputs)
+from coalescent.report import (budgets_text, dg_from_k, group_summary, write_stack_figure,
+                         summarise, write_outputs, write_group_outputs)
 from coalescent.spectra import (VTSpectrum, ab_pair_hint, als_baseline,
                           coupling_hint, detect_multiplet, estimate_noise,
                           find_peaks_in, find_sites, load_csv_series,
@@ -152,8 +152,8 @@ def _reset_state():
         except OSError:
             pass
     STATE.update(raw=None, proc=None, file=None, r2_ref=None,
-                 r2_detail=None, sigma=None, tmpfile=None, aligned=False,
-                 pre_cfg=None, source=None)
+                 r2_detail=None, r2_mults=None, sigma=None, tmpfile=None,
+                 aligned=False, pre_cfg=None, source=None)
     JOBS.clear()
 
 
@@ -182,6 +182,35 @@ def apply_preprocess(raw, cfg):
     if mode:
         specs = [normalise(s, mode) for s in specs]
     return specs
+
+
+def reference_without_killed(specs, killed, r2_ref, detail, sf, mults=None):
+    """The reference 1/T2 of every spectrum, and the spread among the
+    reference signals, as a region's retained spectra give them.
+
+    A killed spectrum is a removed one.  One reference signal is measured
+    spectrum by spectrum, so nothing changes; with several, their profiles
+    are normalised over the series before the consensus is taken, so the
+    series has to be the retained spectra -- otherwise a killed spectrum
+    would still move the linewidth imposed on the others.  The killed
+    spectra keep the value of the whole series, for their own display fit.
+
+    Returns (r2 for every loaded spectrum, spread or None).
+    """
+    spread = None if not detail else detail.get("spread")
+    kills = {round(float(t), 3) for t in (killed or [])}
+    if r2_ref is None or spread is None or not kills:
+        return r2_ref, spread
+    kept = [i for i, sp in enumerate(specs)
+            if round(float(sp.temperature), 3) not in kills]
+    if len(kept) == len(specs) or len(kept) < 2:
+        return r2_ref, spread
+    d2 = reference_r2_detail([specs[i] for i in kept],
+                             [tuple(w) for w in detail["windows"]],
+                             None, sf, mults)
+    r2 = np.array(r2_ref, dtype=float)
+    r2[kept] = d2["r2"]
+    return r2, d2["spread"]
 
 
 def _site_couplings(s):
@@ -383,30 +412,35 @@ def result_payload(fit, spec, tmc=None, units="kcal", r2sens=None):
     # A tab excluded from the Eyring analysis still has a per-tab lineshape
     # fit; show it, marked, rather than leaving that spectrum bare with no
     # explanation of why nothing was drawn on it.
-    m1 = fit.model_independent
     # The global model covers every tab that constrains k OR the populations,
     # which is not the same set as ``used``; ask it which originals it holds.
     model_idx = list(getattr(m, "_Tidx", np.flatnonzero(used)))
+    dead = {round(float(t), 3)
+            for t in fit.diagnostics.get("killed_temperatures_K", [])}
     panels = []
-    for i in range(m1.nT):
+    for i in range(len(Tall)):
         if i in model_idx:
             j = model_idx.index(i)
             yfit, _ = m.predict(fit.theta_eyring, j)
             ppm, ydata = m.ppm[j], m.y[j]
             r2 = m.r2(fit.theta_eyring, j)
         else:
-            yfit, _ = m1.predict(fit.theta_independent, i)
-            ppm, ydata = m1.ppm[i], m1.y[i]
-            r2 = m1.r2(fit.theta_independent, i)
+            # its own tab-by-tab fit; for a killed spectrum, the fit made
+            # for it alone after the others (see fitting.fit_region)
+            mi, thi, ji = fit.tab(i)
+            yfit, _ = mi.predict(thi, ji)
+            ppm, ydata = mi.ppm[ji], mi.y[ji]
+            r2 = mi.r2(thi, ji)
         x, yd, keep = decimate(ppm, ydata, 1400)
         _, yf, _ = decimate(ppm, yfit, 1400, idx=keep)
         # The intrinsic linewidth belongs next to k: with r2_mode
         # "per_temperature" it is a free parameter of that tab, and k and
         # 1/T2 both broaden the line, so a rate is only as believable as the
         # linewidth the fit had to assume to get it.
-        panels.append({"T": float(m1.T[i]), "k": float(fit.k_per_T[i]),
+        panels.append({"T": float(Tall[i]), "k": float(fit.k_per_T[i]),
                        "r2": float(r2), "fwhm_hz": float(r2) / np.pi,
                        "used": bool(used[i]),
+                       "killed": round(float(Tall[i]), 3) in dead,
                        "ppm": [round(float(v), 5) for v in x],
                        "data": [round(float(v), 6) for v in yd],
                        "fit": [round(float(v), 6) for v in yf]})
@@ -509,7 +543,12 @@ def run_fit_job(job_id, regions, opts):
                else "ols")
         nreg = max(len(regions), 1)
 
-        def _fit_one(n, rc, spec):
+        def _reference_for(rc):
+            return reference_without_killed(
+                specs, rc.get("killed"), STATE["r2_ref"],
+                STATE.get("r2_detail"), sf, STATE.get("r2_mults"))
+
+        def _fit_one(n, rc, spec, spread=None):
             win = _windowed(spec, specs)
 
             def prog(f, msg, n=n):
@@ -538,12 +577,11 @@ def run_fit_job(job_id, regions, opts):
                 JOBS[job_id]["progress"] = (n + 0.85) / nreg
                 JOBS[job_id]["message"] = (f"{rc.get('name')}: testing "
                                            "sensitivity to 1/T2 ...")
-                det = STATE.get("r2_detail")
                 frac = opts.get("r2_frac")
-                if frac is None and det and det.get("spread") is not None:
+                if frac is None and spread is not None:
                     # several reference peaks disagree by a measurable amount;
                     # that is a better figure than an assumed 10%
-                    frac = float(np.median(det["spread"]))
+                    frac = float(np.median(spread))
                 frac = float(frac if frac else 0.10)
                 try:
                     r2s = r2_sensitivity(fit, frac)
@@ -556,8 +594,9 @@ def run_fit_job(job_id, regions, opts):
             JOBS[job_id]["progress"] = n / nreg
             JOBS[job_id]["message"] = (f"fitting '{rc.get('name')}' "
                                        f"({n + 1} of {len(regions)}) ...")
-            spec = build_spec(rc, sf, STATE["r2_ref"])
-            fit, tmc, r2s = _fit_one(n, rc, spec)
+            r2_ref, spread = _reference_for(rc)
+            spec = build_spec(rc, sf, r2_ref)
+            fit, tmc, r2s = _fit_one(n, rc, spec, spread)
             groups.append((str(rc.get("link") or "").strip(), spec.name, fit))
             out.append(result_payload(fit, spec, tmc, units, r2s))
             fits_all.append((fit, tmc, r2s))
@@ -597,8 +636,9 @@ def run_fit_job(job_id, regions, opts):
                     f"{rc.get('name')}: its {sites[0].get('label', 'A')} is "
                     f"{ref}'s {ref_sites[1].get('label', 'B') if len(ref_sites) > 1 else 'B'} "
                     "-- swapping the labels and refitting")
-                spec = build_spec(rc, sf, STATE["r2_ref"])
-                fit, tmc, r2s = _fit_one(i, rc, spec)
+                r2_ref, spread = _reference_for(rc)
+                spec = build_spec(rc, sf, r2_ref)
+                fit, tmc, r2s = _fit_one(i, rc, spec, spread)
                 pay = result_payload(fit, spec, tmc, units, r2s)
                 pay["labels_swapped"] = True
                 pay["swap_note"] = (
@@ -948,6 +988,7 @@ class Handler(BaseHTTPRequestHandler):
             r2_ref = r2_detail["r2"]
         STATE["r2_ref"] = r2_ref
         STATE["r2_detail"] = r2_detail
+        STATE["r2_mults"] = [r.get("mult") or "" for r in refs] if refs else None
         # A manual offset is a plain pre-shift of that one spectrum and has
         # no other consequence.  Treating it as "the series is aligned" (the
         # rule inherited from the reference-peak alignment) switched off the
@@ -1254,8 +1295,11 @@ class Handler(BaseHTTPRequestHandler):
         if not j or j.get("status") != "done":
             return self._err("no finished fit")
         u = get_units(cfg.get("units"))
-        return self._json({"summaries": [summarise(f, b, t, u)
-                                         for f, b, t in j.get("fits", [])],
+        # (fit, thermometry, 1/T2 sensitivity) per region.  The units were
+        # passed in the place of the sensitivity, so the request failed and
+        # the text report stayed in the units of the fit.
+        return self._json({"summaries": [summarise(f, tmc, u, r2s)
+                                         for f, tmc, r2s in j.get("fits", [])],
                            "energy": u.energy, "entropy": u.entropy})
 
     def api_open(self):
@@ -1281,43 +1325,74 @@ class Handler(BaseHTTPRequestHandler):
 
     def api_figure(self):
         """A publication stack of fitted spectra: one column per region,
-        chosen temperatures bottom to top."""
+        chosen temperatures bottom to top.  Optional: ``font``, the size of
+        the text in points; ``formats``, the file types to write (one file
+        each; PNG when none is named); ``spectrum`` and ``fit``, the
+        thickness of those two lines in points, and ``color``, the colour of
+        the fit; ``width_in``, the width of the figure in inches (3.3 when
+        absent); and, on a region column,
+        ``xlim`` (the two limits of its ppm axis) and ``tick`` (the distance
+        between ticks)."""
         import base64
         cfg = json.loads(self._body() or b"{}")
-        j = JOBS.get(cfg.get("job"))
-        if not j or not j.get("fits"):
-            return self._err("no finished fit for that job")
-        fits_by_name = {f.model.spec.name: f for f, *_ in j.get("fits", [])}
-        columns, skipped = [], []
+        # the fits of the job when it has finished; without one (a session
+        # opened and not fitted again, or a fit that failed) a column brings
+        # the fitted curves the page holds for its region, which are those
+        # the session was saved with
+        j = JOBS.get(cfg.get("job")) or {}
+        if j.get("status") == "running":
+            return self._err("the fit is still running: make the figure when it has finished")
+        fits_by_name = {f.model.spec.name: f for f, *_ in j.get("fits") or []}
+        columns, skipped, from_saved = [], [], False
         for col in cfg.get("columns") or []:
             if col.get("labels"):
                 columns.append({"labels": [float(t) for t in col["labels"]],
                                 "decimals": (None if col.get("decimals") is None
                                              else int(col["decimals"]))})
                 continue
-            f = fits_by_name.get(col.get("region"))
-            if f is None:
-                skipped.append(str(col.get("region")))
-                continue
             temps = [float(t) for t in col.get("temps") or []]
             hide = [bool(v) for v in (col.get("hide") or [False] * len(temps))]
-            columns.append({"fit": f, "temps": temps, "hide": hide})
-        if not any("fit" in c for c in columns):
-            return self._err("no column names a fitted region")
+            look = {"temps": temps, "hide": hide,
+                    "xlim": col.get("xlim"), "tick": col.get("tick")}
+            f = fits_by_name.get(col.get("region"))
+            if f is not None:
+                columns.append(dict(look, fit=f))
+                continue
+            try:
+                curves = [{"T": float(c["T"]), "ppm": [float(v) for v in c["ppm"]],
+                           "data": [float(v) for v in c["data"]],
+                           "fit": [float(v) for v in c["fit"]]}
+                          for c in col.get("curves") or []]
+            except (KeyError, TypeError, ValueError):
+                return self._err("the curves sent for the figure could not be read")
+            curves = [c for c in curves
+                      if len(c["ppm"]) >= 2 and len(c["ppm"]) == len(c["data"]) == len(c["fit"])]
+            if not curves:
+                skipped.append(str(col.get("region")))
+                continue
+            from_saved = True
+            columns.append(dict(look, name=str(col.get("region")), curves=curves))
+        if not any("labels" not in c for c in columns):
+            return self._err("no column names a fitted region: fit the regions, or open a "
+                             "session that was saved with its results")
         outdir = os.path.abspath(os.path.expanduser(cfg.get("outdir") or "coalescent_results"))
         os.makedirs(outdir, exist_ok=True)
-        name = os.path.basename(cfg.get("name") or "figure_stack.png")
-        if not name.lower().endswith(".png"):
-            name += ".png"
-        path = os.path.join(outdir, name)
-        missing = plot_stack_figure(columns, path, float(cfg.get("width_in") or 3.3))
-        STATE.setdefault("written", set()).add(path)
-        with open(path, "rb") as fh:
-            png = base64.b64encode(fh.read()).decode("ascii")
-        gone = [f"{col['fit'].model.spec.name} {t:g} K"
-                for col, lost in zip([c for c in columns if "fit" in c], missing)
+        try:
+            made = write_stack_figure(columns, outdir, cfg.get("name"),
+                                      cfg.get("width_in"),
+                                      font=cfg.get("font"), formats=cfg.get("formats"),
+                                      spectrum=cfg.get("spectrum"), fit=cfg.get("fit"),
+                                      color=cfg.get("color"))
+        except ValueError as exc:                       # an option the figure cannot take
+            return self._err(str(exc))
+        missing = made["missing"]
+        STATE.setdefault("written", set()).update(made["files"])
+        png = base64.b64encode(made["png"]).decode("ascii")
+        gone = [f"{col.get('name') or col['fit'].model.spec.name} {t:g} K"
+                for col, lost in zip([c for c in columns if "labels" not in c], missing)
                 for t in lost] + [f"region {r}" for r in skipped]
-        return self._json({"file": path, "png": png, "missing": gone})
+        return self._json({"file": made["files"][0], "files": made["files"],
+                           "png": png, "missing": gone, "from_saved": from_saved})
 
     def api_save(self):
         cfg = json.loads(self._body() or b"{}")
@@ -1351,8 +1426,12 @@ class Handler(BaseHTTPRequestHandler):
         fits_by_name = {f.model.spec.name: f for f, *_ in j.get("fits", [])}
         for L in j.get("links", []):
             try:
-                write_group_outputs(L, fits_by_name, outdir, units, line=line,
-                                    kills=kills, sigma_T=sigma_T, shown=shown or None)
+                pay = write_group_outputs(L, fits_by_name, outdir, units, line=line,
+                                          kills=kills, sigma_T=sigma_T, shown=shown or None)
+                # the group's text report after the regions', as the command
+                # line writes it: without it summary.txt held the regions only
+                with open(os.path.join(outdir, "summary.txt"), "a") as fh:
+                    fh.write(group_summary(L, pay, units) + "\n\n")
             except Exception:                            # noqa: BLE001
                 traceback.print_exc()
         with open(os.path.join(outdir, "all_results.json"), "w") as fh:
