@@ -55,8 +55,8 @@ start with [tutorials/tutorial_01.html](tutorials/tutorial_01.html).
 
 If you use Coalescent in published work, please cite the version you used:
 
-Masson, E. *Coalescent*, version 1.0.1; Zenodo, 2026.
-https://doi.org/10.5281/zenodo.25370824
+Masson, E. *Coalescent*, version 1.0.2; Zenodo, 2026.
+https://doi.org/10.5281/zenodo.25464424
 
 The "Cite this repository" button on the GitHub page gives the reference.
 
