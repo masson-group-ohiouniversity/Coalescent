@@ -1,6 +1,6 @@
 # Coalescent — user manual
 
-Version 1.0.1. Coalescent fits exchange-broadened NMR lineshapes recorded at
+Version 1.0.2. Coalescent fits exchange-broadened NMR lineshapes recorded at
 several temperatures and returns the activation parameters ΔH‡, ΔS‡ and ΔG‡
 of the exchange. When the exchanging sites are unequally populated it also
 returns the ground-state ΔH°, ΔS° and ΔG° from the same spectra, and the
@@ -321,8 +321,13 @@ of temperatures at the left instead of labels on the traces (`T, 1:` with one
 decimal, `T, 0:` with none). Choose the width (3.3 in for one journal column,
 6.5 in for two), a file name, press *make figure*. The figure is written to the
 results folder and previewed; double-click the preview to open the file. A
-temperature a region was not fitted at is skipped and named. The specification
-is saved with the session.
+temperature a region was not fitted at is skipped and named.
+
+What the figure box holds (the specification, the width and the file name) is
+kept in the session file. It is written there when the results are saved, and
+again each time a figure is made, so a session reopens with the specification
+of its last figure. After a new fit the results have to be saved once before
+that; the page says so under the figure.
 
 A session opened from its file needs no new fit for this: the figure is drawn
 from the fitted spectra saved with it, and the page says so.
@@ -339,6 +344,43 @@ draws region 1 from 8.40 to 7.80 ppm with a tick every 0.1 ppm. Only what lies
 between the limits is drawn, each trace scaled to its highest fitted point
 there. Limits wider than the region leave the ends empty: a region holds no
 data outside its window. Without them the axis spans the region.
+
+Regions can share one column and one chemical-shift axis, which suits signals
+that lie close to each other. A `merge` line says which regions and, if
+wanted, from where to where; it is written in one of three ways:
+
+```
+merge: 3, 4
+merge, 3.30, 2.90: 3, 4
+merge, 8.50, 2.80
+```
+
+- `merge: 3, 4` draws regions 3 and 4 in one column. The axis runs from the
+  first of them to the last, and the measured spectrum is drawn between them
+  where they do not touch.
+- `merge, 3.30, 2.90: 3, 4` draws them on an axis from 3.30 to 2.90 ppm, with
+  the measured spectrum all along it. A tick step can follow the limits, as
+  in `merge, 3.30, 2.90, 0.1: 3, 4`.
+- `merge, 8.50, 2.80`, without regions, shows the spectrum from 8.50 to 2.80
+  ppm with every fitted region that lies in it.
+
+Regions are named by number or by name. The spectra are listed as usual, once,
+on the line of any one of the merged regions:
+
+```
+merge, 3.30, 2.90: 3, 4
+3: 258, 268, 278
+```
+
+A line for another region of the same column is not needed, and must list the
+same spectra if it is there. The column stands where that line is and is as
+wide as the columns it replaces. In each row the regions keep their heights
+relative to each other, as in the spectrum, and the tallest fitted signal of
+the row sets the scale. Outside the fitted regions the spectrum is drawn in
+black without a fit, because nothing was fitted there; a signal there that is
+taller than the fitted ones is cut off at the height of the row. Limits for a
+merged column go on the `merge` line, not after one of its regions. Several
+`merge` lines make several such columns; a region can be in one only.
 
 Four more lines are optional, anywhere in the specification:
 

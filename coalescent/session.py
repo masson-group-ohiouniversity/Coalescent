@@ -96,6 +96,49 @@ def write_session(outdir: str, session: dict) -> str:
     return path
 
 
+def keep_figure_box(folder: str, saved: str, box: dict) -> bool:
+    """Put what the figure box of the page holds into the session file of
+    ``folder``: the specification (``figspec``), the width chosen
+    (``figwidth``) and the file name (``figname``).  Nothing else in the file
+    changes.  Done only when that file is the session the page works on, the
+    one written at ``saved`` (the time it carries): another session that
+    happens to be in the folder is left alone.  Returns whether the file now
+    holds the box."""
+    if not folder or not saved:
+        return False
+    path = os.path.join(os.path.abspath(os.path.expanduser(str(folder))), FILENAME)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            sess = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(sess, dict) or not (sess.get(MARKER) or sess.get("dnmr_session")) \
+            or sess.get("saved") != saved:
+        return False
+    client = sess.get("client")
+    if not isinstance(client, dict):
+        client = {}
+    new = {k: str(box[k]) for k in ("figspec", "figwidth", "figname")
+           if isinstance(box, dict) and box.get(k) is not None}
+    if all(client.get(k) == v for k, v in new.items()):
+        return True
+    client.update(new)
+    sess["client"] = client
+    # written beside the file, then put in its place: a session is never left half written
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json_write(sess, fh)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+    return True
+
+
 def tkey(T) -> str:
     """How the page keys a spectrum: its temperature to three decimals."""
     return f"{float(T):.3f}"

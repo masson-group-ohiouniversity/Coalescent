@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The options of the stack figure (step 4): ``font``, ``format``, ``line``,
-``width``, and the limits and tick step of a region's chemical-shift axis.
+``width``, ``merge``, and the limits and tick step of a region's
+chemical-shift axis.
 
 All are optional.  Without them the figure must be what it was before they
 existed, one PNG at Arial 9 pt, to the pixel; with them the text changes
@@ -266,6 +267,151 @@ def main():
         check(refuses(write_stack_figure, [{"name": saved["region"], "curves": curves, "temps": temps,
                                             "hide": [False] * 3, "xlim": [9, 8]}], tmp, "x", 3.3),
               "limits beside the region are refused from a session too")
+
+    print("merged regions: several regions on one axis (the DMF region cut in two)")
+    # two regions made of the two ends of the saved curves, and the spectra
+    # they were cut from
+    def part(name, f0, f1, only=None):
+        out = []
+        for c in curves:
+            if only is not None and not any(abs(c["T"] - t) <= 0.3 for t in only):
+                continue
+            n = len(c["ppm"])
+            i, j = int(round(f0 * n)), int(round(f1 * n))
+            out.append({"T": c["T"], "ppm": c["ppm"][i:j], "data": c["data"][i:j], "fit": c["fit"][i:j]})
+        return {"name": name, "curves": out}
+
+    spectra = [{"T": c["T"], "ppm": c["ppm"], "data": c["data"]} for c in curves]
+    base = {"temps": temps, "hide": [False] * 3}
+    whole = dict(base, name=saved["region"], curves=curves)
+    halves = dict(base, merge=[part("A", 0, 0.5), part("B", 0.5, 1)], spectra=spectra)
+    apart = dict(base, merge=[part("A", 0, 0.4), part("B", 0.6, 1)])
+    with tempfile.TemporaryDirectory(prefix="coalescent_figmerge_") as tmp:
+        one = write_stack_figure([whole], tmp, "whole", 3.3)
+        two = write_stack_figure([halves], tmp, "halves", 3.3)
+        # the same picture, but for the fit line, which stops at the cut and
+        # starts again at the next point: a few pixels in a few columns
+        A, B = pixels(one["files"][0]).astype(int), pixels(two["files"][0]).astype(int)
+        far = np.nonzero((np.abs(A - B).max(axis=2) > 40) if A.shape == B.shape else np.ones(A.shape[:2], bool))[1]
+        check(A.shape == B.shape and 0 < far.size < 300 and far.max() - far.min() < 25,
+              "a region cut in two and merged is the picture of the region, but for the fit line at the cut "
+              "(%d pixels in %d columns of %d)" % (far.size, far.max() - far.min() + 1 if far.size else 0, A.shape[1]))
+        check(two["missing"] == [[], []], "nothing missing: one list for each merged region")
+        short = dict(base, merge=[part("A", 0, 0.5), part("B", 0.5, 1, only=[temps[0], temps[2]])])
+        made = write_stack_figure([dict(base, name="C", curves=curves), short], tmp, "short", 6.5)
+        check(made["missing"] == [[], [], [temps[1]]],
+              "a temperature one merged region lacks is named for that region, and the others are drawn")
+        check(refuses(write_stack_figure, [dict(apart, xlim=[20, 19])], tmp, "x", 3.3),
+              "limits that hold nothing of the merged regions are refused")
+        try:
+            write_stack_figure([dict(apart, xlim=[20, 19])], tmp, "x", 3.3)
+        except ValueError as e:
+            check(str(e).startswith("merge: no fitted region lies between 20 and 19 ppm") and "A + B" in str(e),
+                  "and the message says so, naming the merged regions (A + B)")
+
+    def row(col, n=0):
+        """The lines of row n of a one-column figure, after taking the row's offset off the heights."""
+        per = len(drawn([col])[0]["lines"]) // 3
+        return [ln[:4] + (ln[4] - n * 1.35,) for ln in drawn([col])[0]["lines"][n * per:(n + 1) * per]]
+
+    # one baseline and one scale for the regions of a row: heights compare as in the spectrum
+    c0 = min(curves, key=lambda c: abs(c["T"] - temps[0]))
+    fit0 = np.asarray(c0["fit"], float)
+    b0, k = float(np.median(fit0)), len(fit0) // 2
+    t0 = float(fit0.max() - b0)
+    want = [(float(fit0[:k].max()) - b0) / t0, (float(fit0[k:].max()) - b0) / t0]
+    got = row(dict(halves, spectra=None))
+    check(len(got) == 4 and abs(got[1][4] - want[0]) < 1e-9 and abs(got[3][4] - want[1]) < 1e-9
+          and abs(max(want) - 1.0) < 1e-12,
+          "merged regions share the baseline and the scale of the row (%.3f and %.3f of the tallest)" % tuple(want))
+    # between two regions that do not touch: nothing, or the measured spectrum
+    check(len(row(apart)) == 4, "regions that do not touch, no spectra at hand: nothing is drawn between them")
+    got = row(dict(apart, spectra=spectra))
+    xa = [np.asarray(c0["ppm"], float)[: int(round(0.4 * len(fit0)))], np.asarray(c0["ppm"], float)[int(round(0.6 * len(fit0))):]]
+    gap = sorted([float(xa[0].min()), float(xa[0].max()), float(xa[1].min()), float(xa[1].max())])[1:3]
+    check(len(got) == 5 and got[4][3] == "#000000" and got[4][2] == 1.0
+          and abs(got[4][0] - gap[0]) < 1e-9 and abs(got[4][1] - gap[1]) < 1e-9,
+          "with the spectra, the measured trace joins them, in black, from %.3f to %.3f ppm" % tuple(gap))
+    # spectra that are not those the regions were cut from: processed again since the fit
+    for tag, other in (("moved up", [dict(sp, data=[v + 0.2 * t0 for v in sp["data"]]) for sp in spectra]),
+                       ("moved along the axis", [dict(sp, ppm=[v + 0.004 for v in sp["ppm"]]) for sp in spectra])):
+        try:
+            row(dict(apart, spectra=other))
+            check(False, f"spectra {tag} since the fit are refused")
+        except ValueError as e:
+            check(str(e).startswith("merge: the spectrum at") and "fit again" in str(e),
+                  f"spectra {tag} since the fit are refused, with the advice to fit again")
+    lapped = dict(base, merge=[part("A", 0, 0.55), part("B", 0.45, 1)],
+                  spectra=[dict(sp, data=[v + 0.2 * t0 for v in sp["data"]]) for sp in spectra])
+    check(len(row(lapped)) == 4, "regions that overlap leave no stretch to fill: the spectra are not looked at")
+    tall = []
+    for sp in spectra:
+        x, y = np.asarray(sp["ppm"], float), np.asarray(sp["data"], float).copy()
+        y[(x > gap[0]) & (x < gap[1])] += 50 * t0
+        tall.append(dict(sp, data=y.tolist()))
+    got = row(dict(apart, spectra=tall))
+    check(len(got) == 5 and abs(got[4][4] - 1.2) < 1e-9, "a signal between the regions taller than the fitted ones is cut off at the row height")
+    # with limits, the measured spectrum runs all along the axis: before the
+    # first region, between the regions and after the last
+    xs = np.asarray(c0["ppm"], float)
+    full = [float(xs.max()), float(xs.min())]
+    inner = dict(base, merge=[part("A", 0.2, 0.4), part("B", 0.6, 0.8)], spectra=spectra)
+    got = row(dict(inner, xlim=full))
+    black = [ln for ln in got if ln[3] == "#000000"]
+    check(len(got) == 7 and len(black) == 5
+          and abs(min(ln[0] for ln in black) - full[1]) < 1e-9 and abs(max(ln[1] for ln in black) - full[0]) < 1e-9,
+          "limits on a merged column: the measured spectrum is drawn from one limit to the other (%.3f to %.3f ppm)" % tuple(full))
+    check(len(row(inner)) == 5, "without limits it is drawn between the regions only")
+    check(len(row(dict(inner, xlim=full, spectra=None))) == 4, "and without the spectra, the regions alone")
+    got = row(dict(base, merge=[part("A", 0.3, 0.6)], spectra=spectra, xlim=full))
+    check(len(got) == 4 and sum(ln[3] == "#000000" for ln in got) == 3,
+          "one region with limits: its fit, and the spectrum on both sides")
+    mid = sorted([float(xs[int(round(0.45 * len(xs)))]), float(xs[int(round(0.95 * len(xs)))])], reverse=True)
+    both = row(dict(inner, xlim=full))
+    hi_half = [p for p in (part("A", 0.2, 0.4), part("B", 0.6, 0.8))
+               if min(p["curves"][0]["ppm"]) >= mid[1] and max(p["curves"][0]["ppm"]) <= mid[0]]
+    got = row(dict(inner, xlim=mid))
+    check(len(hi_half) == 1 and len(got) < len(both) and sum(ln[3] != "#000000" for ln in got) == 1,
+          "a region outside the limits is left out: one fit drawn of two")
+    # limits and ticks of the common axis
+    d = drawn([dict(halves, xlim=[a, b], tick=step)])[0]
+    check(tuple(round(v, 6) for v in d["xlim"]) == (a, b) and len(d["ticks"]) >= 2,
+          "a merged column takes limits and a tick step like any region")
+    # a merged column is as wide as the columns it replaces
+    with plt.rc_context(_stack_rc(9.0)):
+        fig, _ = _draw_stack([whole, dict(halves, spectra=None)], 6.5, 9.0)
+        w = [ax.get_position().width for ax in fig.axes]
+        plt.close(fig)
+    check(abs(w[1] / w[0] - 2.0) < 1e-6, "two merged regions take the width of two columns (%.3f)" % (w[1] / w[0]))
+
+    print("the figure box in the session file")
+    from coalescent.session import FILENAME, build_session, keep_figure_box, write_session
+    with tempfile.TemporaryDirectory(prefix="coalescent_figbox_") as tmp:
+        sess = build_session({"kind": "xlsx", "name": "x.xlsx"}, {"normalise": "max"},
+                             {"sf": 400.13, "outdir": tmp, "figspec": "1: 350, 390", "figwidth": "3.3",
+                              "figname": "figure_stack.png", "regions": [{"name": "A", "link": "g"}]},
+                             [saved], [{"group": "g", "regions": ["A"]}])
+        path = write_session(tmp, sess)
+        before = open(path, "rb").read()
+        box = {"figspec": "merge, 3.30, 2.90: 1, 2\n1: 350, 390\nfont: 8", "figwidth": "6.5", "figname": "both.pdf"}
+        check(keep_figure_box(tmp, "1999-01-01T00:00:00", box) is False and open(path, "rb").read() == before,
+              "another session in the folder (saved at another time) is left alone")
+        check(keep_figure_box(os.path.join(tmp, "nowhere"), sess["saved"], box) is False,
+              "no session file in the folder: nothing is written")
+        check(not os.path.exists(os.path.join(tmp, "nowhere")), "and no folder is made for it")
+        check(keep_figure_box(tmp, sess["saved"], box) is True, "the session of the page takes the figure box")
+        now = json.load(open(path))
+        check(all(now["client"][k] == v for k, v in box.items()), "the file holds the specification, the width and the name")
+        same_else = ({k: v for k, v in now.items() if k != "client"} == json.loads(json.dumps({k: v for k, v in sess.items() if k != "client"}))
+                     and {k: v for k, v in now["client"].items() if k not in box} == {k: v for k, v in sess["client"].items() if k not in box})
+        check(same_else and now["saved"] == sess["saved"] and now["client"]["regions"][0]["link"] == "g",
+              "and nothing else in it has changed: results, regions, their link group, the time it carries")
+        check(sorted(os.listdir(tmp)) == [FILENAME], "no other file is left in the folder")
+        stamp = os.stat(path).st_mtime_ns
+        check(keep_figure_box(tmp, sess["saved"], box) is True and os.stat(path).st_mtime_ns == stamp,
+              "a box the file already holds does not rewrite it")
+        open(path, "w").write("{ not json")
+        check(keep_figure_box(tmp, sess["saved"], box) is False, "a file that cannot be read is left alone")
 
     print("\n%d check(s) failed" % len(FAILED) if FAILED else "\nall checks passed")
     return 1 if FAILED else 0

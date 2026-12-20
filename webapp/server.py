@@ -29,6 +29,7 @@ from coalescent.config import parse_config, parse_processes
 from coalescent.session import (APP_ID, FILENAME as SESSION_FILE, alignment_offsets,
                                 build_session, from_config, json_clean,
                                 json_default as _json_default, json_write,
+                                keep_figure_box,
                                 resolve_source, write_session)
 from coalescent.fitting import (link_regions, fit_region, r2_sensitivity,
                           temperature_uncertainty)
@@ -1330,9 +1331,15 @@ class Handler(BaseHTTPRequestHandler):
         each; PNG when none is named); ``spectrum`` and ``fit``, the
         thickness of those two lines in points, and ``color``, the colour of
         the fit; ``width_in``, the width of the figure in inches (3.3 when
-        absent); and, on a region column,
+        absent); a column with ``merge``, a list of regions, in place of
+        ``region`` draws those on one axis (``all`` true: the list is every
+        region, and one that was not fitted is left out without a word); and,
+        on a region or merged column,
         ``xlim`` (the two limits of its ppm axis) and ``tick`` (the distance
-        between ticks)."""
+        between ticks).  ``box`` (figspec, figwidth, figname: the figure box
+        as the page shows it) is put into the session file named by
+        ``session`` (its folder ``dir`` and the time ``saved`` it carries),
+        and ``box_saved`` in the answer says whether it was."""
         import base64
         cfg = json.loads(self._body() or b"{}")
         # the fits of the job when it has finished; without one (a session
@@ -1354,24 +1361,41 @@ class Handler(BaseHTTPRequestHandler):
             hide = [bool(v) for v in (col.get("hide") or [False] * len(temps))]
             look = {"temps": temps, "hide": hide,
                     "xlim": col.get("xlim"), "tick": col.get("tick")}
-            f = fits_by_name.get(col.get("region"))
-            if f is not None:
-                columns.append(dict(look, fit=f))
+            # one region, or the several of a merged column
+            found = []
+            for part in (col.get("merge") or [col]):
+                f = fits_by_name.get(part.get("region"))
+                if f is not None:
+                    found.append({"fit": f})
+                    continue
+                try:
+                    curves = [{"T": float(c["T"]), "ppm": [float(v) for v in c["ppm"]],
+                               "data": [float(v) for v in c["data"]],
+                               "fit": [float(v) for v in c["fit"]]}
+                              for c in part.get("curves") or []]
+                except (KeyError, TypeError, ValueError):
+                    return self._err("the curves sent for the figure could not be read")
+                curves = [c for c in curves
+                          if len(c["ppm"]) >= 2 and len(c["ppm"]) == len(c["data"]) == len(c["fit"])]
+                if not curves:
+                    # a merge line without regions takes those that were
+                    # fitted: another one is not missing from it
+                    if not col.get("all"):
+                        skipped.append(str(part.get("region")))
+                    continue
+                from_saved = True
+                found.append({"name": str(part.get("region")), "curves": curves})
+            if not found:
                 continue
-            try:
-                curves = [{"T": float(c["T"]), "ppm": [float(v) for v in c["ppm"]],
-                           "data": [float(v) for v in c["data"]],
-                           "fit": [float(v) for v in c["fit"]]}
-                          for c in col.get("curves") or []]
-            except (KeyError, TypeError, ValueError):
-                return self._err("the curves sent for the figure could not be read")
-            curves = [c for c in curves
-                      if len(c["ppm"]) >= 2 and len(c["ppm"]) == len(c["data"]) == len(c["fit"])]
-            if not curves:
-                skipped.append(str(col.get("region")))
-                continue
-            from_saved = True
-            columns.append(dict(look, name=str(col.get("region")), curves=curves))
+            if col.get("merge"):
+                # the processed spectra the regions were cut from: what the
+                # axis shows outside the merged regions is drawn from them
+                spectra = [{"T": float(sp.temperature), "ppm": sp.ppm, "data": sp.intensity}
+                           for sp in STATE.get("proc") or []
+                           if any(abs(float(sp.temperature) - t) <= 0.3 for t in temps)]
+                columns.append(dict(look, merge=found, spectra=spectra))
+            else:
+                columns.append(dict(look, **found[0]))
         if not any("labels" not in c for c in columns):
             return self._err("no column names a fitted region: fit the regions, or open a "
                              "session that was saved with its results")
@@ -1388,11 +1412,20 @@ class Handler(BaseHTTPRequestHandler):
         missing = made["missing"]
         STATE.setdefault("written", set()).update(made["files"])
         png = base64.b64encode(made["png"]).decode("ascii")
-        gone = [f"{col.get('name') or col['fit'].model.spec.name} {t:g} K"
-                for col, lost in zip([c for c in columns if "labels" not in c], missing)
+        # one list of missing temperatures per region drawn, a merged column
+        # counting one for each of its regions
+        drawn = [src for c in columns if "labels" not in c for src in (c.get("merge") or [c])]
+        gone = [f"{src.get('name') or src['fit'].model.spec.name} {t:g} K"
+                for src, lost in zip(drawn, missing)
                 for t in lost] + [f"region {r}" for r in skipped]
+        # what the figure box holds goes into the session file the page works
+        # on (the one it opened, or last saved), so that the file reopens
+        # with it; the page says so, or says what to do when it could not be
+        own = cfg.get("session") or {}
+        kept = keep_figure_box(own.get("dir"), own.get("saved"), cfg.get("box") or {})
         return self._json({"file": made["files"][0], "files": made["files"],
-                           "png": png, "missing": gone, "from_saved": from_saved})
+                           "png": png, "missing": gone, "from_saved": from_saved,
+                           "box_saved": kept})
 
     def api_save(self):
         cfg = json.loads(self._body() or b"{}")
@@ -1438,10 +1471,14 @@ class Handler(BaseHTTPRequestHandler):
             json_write(j["results"], fh, indent=2)
         # The session: everything needed to come back to this point except
         # the spectra themselves, which it identifies by name and content.
-        write_session(outdir, build_session(STATE.get("source"), STATE.get("pre_cfg"),
-                                            cfg.get("client") or {}, j["results"],
-                                            j.get("linked") or []))
+        session = build_session(STATE.get("source"), STATE.get("pre_cfg"),
+                                cfg.get("client") or {}, j["results"],
+                                j.get("linked") or [])
+        write_session(outdir, session)
+        # the time the session carries tells the page which file is its own:
+        # a figure made later puts the figure box into that file
         return self._json({"outdir": outdir, "units": units.energy,
+                           "saved": session["saved"],
                            "files": sorted(os.listdir(outdir))})
 
     def api_config(self):

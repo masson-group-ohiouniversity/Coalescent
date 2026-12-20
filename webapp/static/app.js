@@ -1643,7 +1643,8 @@ $('#btn-fit').onclick = async () => {
       sigma_T_random: +$('#tr').value, sigma_T_systematic: +$('#ts').value,
       units: S.units,
       eyring_weighting: S.eyW === 'weighted' ? 'weighted' : 'ols'}});
-    S.job = j.job; poll(st);
+    // a new fit: the session file on disk is no longer this analysis until it is saved
+    S.job = j.job; S.sess = null; poll(st);
   } catch (e) { st.textContent = e.message; st.classList.add('err'); }
 };
 
@@ -1789,6 +1790,9 @@ function finishSession(sess) {
   if (c.figspec !== undefined) $('#figspec').value = c.figspec;
   if (c.figwidth) $('#figwidth').value = c.figwidth;
   if (c.figname) $('#figname').value = c.figname;
+  // the session file the page now works on: the folder it was saved in and
+  // the time it carries.  A figure made later puts the figure box into it.
+  S.sess = (sess.saved && c.outdir) ? {dir: c.outdir, saved: sess.saved} : null;
   S.offsets = Object.assign({}, c.offsets || {}); S.tracesOffsets = {};
   S.refs = (c.refs || []).map(r => Object.assign({}, r));
   S.regions = (c.regions || []).map(r => Object.assign({}, r));
@@ -1822,6 +1826,7 @@ $('#btn-save').onclick = async () => {
     const j = await api('/api/save', {job: S.job, outdir: $('#outdir').value,
                                       units: S.units, client: sessionClient()});
     S.unsaved = false;
+    S.sess = j.saved ? {dir: j.outdir, saved: j.saved} : null;
     out.textContent = 'Saved ' + j.files.length + ' files (' + j.units +
       ') to ' + j.outdir + ' — coalescent_session.json there reopens this analysis (load it with the file picker).';
     out.classList.add('ok');
@@ -1840,22 +1845,63 @@ const FIG_FORMATS = ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'pdf', 'svg', 'eps', '
 // and of the fit in points, then the colour of the fit, which can be left
 // out), "width: 3.5" or "width: 8.9 cm" (width of the figure, in inches
 // unless cm is written; it takes the place of the width chosen in the
-// list).  A region may be followed by the limits of its chemical-shift axis
+// list).  A merge line puts regions in one column, on one chemical-shift
+// axis: "merge: 3, 4" (those regions, the axis from the first to the last),
+// "merge, 3.30, 2.90: 3, 4" (the same between those limits, with the measured
+// spectrum drawn all along; a tick step may follow the limits) and
+// "merge, 8.5, 2.8" (every fitted region between the limits).  The spectra of
+// a merged column are written on the line of one of its regions, and a line
+// for another must list the same.  A region may be followed by the limits of its chemical-shift axis
 // and a tick step: "1, 8.40, 7.80, 0.1: 258, 268".
 // Returns {columns, font, formats, spectrum, fit, color, width}, width in
 // inches, an option being null when it is not given, or a message as a
-// string.
+// string.  A column is {labels, decimals} (temperatures only), {region,
+// temps, hide, xlim, tick} or, merged, {merge: [region, ...], all, temps,
+// hide, xlim, tick}, all being true when the merge line named no region.
 function findFigureRegion(key) {
   const k = String(key).trim();
   if (/^\d+$/.test(k) && S.regions[+k - 1]) return S.regions[+k - 1];
   return S.regions.find(r => r.name.trim().toLowerCase() === k.toLowerCase()) || null;
 }
 function parseFigureSpec(text) {
-  const cols = [];
+  let cols = [];
+  const merges = [];
   let font = null, formats = null, spectrum = null, fit = null, color = null, width = null;
   for (const raw of String(text || '').split('\n')) {
     const line = raw.trim();
     if (!line) continue;
+    if (/^merge(?![\w.-])/i.test(line)) {
+      // merge, then if wanted the limits of the axis (and the tick step),
+      // then if wanted a colon and the regions; without regions, all of them
+      const how = `"${line}": after merge, write the regions (merge: 1, 2), the limits of the axis in ppm and the regions (merge, 8.40, 7.80: 1, 2), or the limits alone for every region (merge, 8.40, 7.80); a tick step can follow the limits`;
+      const mg = line.match(/^merge\s*(?:,([^:;=]*))?(?:[:;=](.*))?$/i);
+      if (!mg) return how;
+      let xlim = null, tick = null;
+      if (mg[1] !== undefined) {
+        const f = mg[1].split(',').map(v => v.trim()), nums = f.map(Number);
+        if (f.length < 2 || f.length > 3 || f.some(v => v === '') || nums.some(v => !isFinite(v))) return how;
+        if (nums[0] === nums[1]) return `"${line}": the two limits of the axis must differ`;
+        if (f.length === 3 && !(nums[2] > 0)) return `"${line}": the tick step must be a positive number of ppm`;
+        if (f.length === 3 && Math.abs(nums[0] - nums[1]) / nums[2] > 60) return `"${line}": that tick step makes more than 60 ticks between the limits`;
+        xlim = [Math.max(nums[0], nums[1]), Math.min(nums[0], nums[1])];
+        tick = f.length === 3 ? nums[2] : null;
+      }
+      const val = (mg[2] || '').trim();
+      let group = null;                          // null: every region
+      if (val) {
+        const keys = (/[,;]/.test(val) ? val.split(/[,;]/) : val.split(/\s+/)).map(v => v.trim()).filter(Boolean);
+        group = [];
+        for (const k of keys) {
+          const r = findFigureRegion(k);
+          if (!r) return `"${line}": "${k}" is no region (use its number, 1 = the first, or its name)`;
+          if (group.includes(r.name)) return `"${line}": "${r.name}" is named twice`;
+          group.push(r.name);
+        }
+        if (group.length < 2 && !xlim) return `"${line}": merge takes two or more regions (merge: 1, 2), or one region after the limits of the axis (merge, 8.40, 7.80: 1)`;
+      }
+      merges.push({regions: group, xlim, tick, line});
+      continue;
+    }
     const opt = line.match(/^(font|formats?|lines?|width)\s*[:;=]\s*(.*)$/i);
     if (opt) {
       const val = opt[2].trim(), word = opt[1].toLowerCase();
@@ -1927,7 +1973,32 @@ function parseFigureSpec(text) {
     if (!region) return `"${key}": no such region (use its number, 1 = the first, or its name; T for a column of temperatures)`;
     cols.push({region: region.name, temps, hide, xlim, tick});
   }
-  if (!cols.some(c => c.region)) return 'Write at least one region column.';
+  // merged regions: one column where the first of their lines stands, with
+  // the spectra of that line; a line of another region of the group must
+  // list the same spectra.  The axis is set on the merge line only.
+  const every = merges.find(g => !g.regions);
+  if (every && merges.length > 1) return `"${every.line}": a merge line without regions takes every region, so no other merge line can stand beside it`;
+  const taken = [];
+  for (const g of merges) {
+    const group = g.regions || S.regions.map(r => r.name);
+    for (const n of group) {
+      if (taken.includes(n)) return `"${g.line}": "${n}" is already in another merge line`;
+      taken.push(n);
+    }
+    const at = cols.map((c, i) => group.includes(c.region) ? i : -1).filter(i => i >= 0);
+    const n1 = S.regions.findIndex(r => r.name === group[0]) + 1;
+    if (!at.length) return `"${g.line}": write the spectra to show on the line of one of the merged regions (${n1}: 258, 268)`;
+    const first = cols[at[0]];
+    for (const i of at) {
+      const c = cols[i];
+      if (c.xlim) return `"${c.region}" is in a merge line: write the limits of the axis there, after merge (merge, ${c.xlim[0]}, ${c.xlim[1]}: …)`;
+      if (c.temps.length !== first.temps.length || c.temps.some((T, k) => Math.abs(T - first.temps[k]) > 0.3))
+        return `"${g.line}": "${first.region}" and "${c.region}" share one column, so their lines must list the same spectra (one line is enough)`;
+    }
+    cols[at[0]] = {merge: group, all: !g.regions, temps: first.temps, hide: first.hide, xlim: g.xlim, tick: g.tick};
+    cols = cols.filter((c, i) => !at.slice(1).includes(i));
+  }
+  if (!cols.some(c => c.region || c.merge)) return 'Write at least one region column.';
   return {columns: cols, font, formats, spectrum, fit, color, width};
 }
 
@@ -1941,13 +2012,16 @@ $('#btn-figure').onclick = async () => {
   if (!S.job && !(S.results && S.results.length)) { out.textContent = 'Fit all regions first: the figure shows the fitted spectra.'; out.classList.add('err'); return; }
   const spec = parseFigureSpec($('#figspec').value);
   if (typeof spec === 'string') { out.textContent = spec; out.classList.add('err'); return; }
-  const columns = spec.columns.map(c => {
-    if (!c.region) return c;
-    const res = (S.results || []).find(r => r.region === c.region);
-    const curves = ((res && res.panels) || [])
-      .filter(p => p.ppm && p.fit && c.temps.some(T => Math.abs(p.T - T) <= 0.3))
+  const curvesOf = (name, temps) => {
+    const res = (S.results || []).find(r => r.region === name);
+    return ((res && res.panels) || [])
+      .filter(p => p.ppm && p.fit && temps.some(T => Math.abs(p.T - T) <= 0.3))
       .map(p => ({T: p.T, ppm: p.ppm, data: p.data, fit: p.fit}));
-    return Object.assign({}, c, {curves});
+  };
+  const columns = spec.columns.map(c => {
+    if (c.merge) return Object.assign({}, c, {merge: c.merge.map(n => ({region: n, curves: curvesOf(n, c.temps)}))});
+    if (!c.region) return c;
+    return Object.assign({}, c, {curves: curvesOf(c.region, c.temps)});
   });
   out.textContent = 'Drawing …';
   try {
@@ -1955,12 +2029,19 @@ $('#btn-figure').onclick = async () => {
     const j = await api('/api/figure', {job: S.job, columns, width_in: spec.width != null ? spec.width : +$('#figwidth').value,
                                         font: spec.font, formats: spec.formats,
                                         spectrum: spec.spectrum, fit: spec.fit, color: spec.color,
-                                        outdir: $('#outdir').value, name: $('#figname').value.trim() || 'figure_stack.png'});
+                                        outdir: $('#outdir').value, name: $('#figname').value.trim() || 'figure_stack.png',
+                                        // the figure box goes into the session file, so that it reopens with it
+                                        session: S.sess || null,
+                                        box: {figspec: $('#figspec').value, figwidth: $('#figwidth').value, figname: $('#figname').value}});
     // every file written: the first with its folder, the others by name
     const more = (j.files || []).slice(1).map(f => f.split(/[\\/]/).pop());
     out.textContent = 'Saved ' + j.file + (more.length ? ' and, next to it, ' + more.join(', ') : '')
       + (j.from_saved ? (S.job ? ' (drawn from the results shown on the page)' : ' (drawn from the results saved with the session)') : '')
-      + (j.missing && j.missing.length ? '. Not in the fit (skipped): ' + j.missing.join(', ') : '');
+      + (j.missing && j.missing.length ? '. Not in the fit (skipped): ' + j.missing.join(', ') : '')
+      + (j.box_saved ? '. The figure box is saved in the session file'
+         : S.job ? '. To keep the figure box with the session, press save next to "Save results to"'
+         : '. The figure box could not be saved: the session file is no longer in ' + ((S.sess && S.sess.dir) || 'its folder') + '; fit and save to keep it')
+      + '.';
     out.classList.add(j.missing && j.missing.length ? 'warn' : 'ok');
     img.src = 'data:image/png;base64,' + j.png; img.hidden = false;
     img.title = 'double-click to open ' + j.file + ' in your image viewer';

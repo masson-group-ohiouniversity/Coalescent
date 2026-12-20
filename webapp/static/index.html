@@ -134,7 +134,12 @@
         makes a column of temperatures at the left and labels no spectrum
         (<code>T, 1:</code> writes them with one decimal, <code>T, 0:</code> with none).
         Optional: after a region, the limits of its axis in ppm and the tick step, as in
-        <code>1, 8.40, 7.80, 0.1: 258, 268</code>; <code>font: 8</code>, the size of the text
+        <code>1, 8.40, 7.80, 0.1: 258, 268</code>; <code>merge: 3, 4</code>, those regions
+        in one column on one axis, their spectra written once, on the line of one of them
+        (<code>merge, 3.30, 2.90: 3, 4</code> sets the limits of that axis and shows the
+        whole spectrum between them; <code>merge, 8.50, 2.80</code>, without regions, shows
+        it with every fitted region);
+        <code>font: 8</code>, the size of the text
         in points (9 without it); <code>line: 1, 0.4, green</code>, the thickness of the
         spectrum and of the fit in points and, if wanted, the colour of the fit;
         <code>width: 3.5</code>, the width of the figure in inches (<code>width: 8.9 cm</code>

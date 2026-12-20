@@ -1013,8 +1013,17 @@ def figure_width(width=None):
     return w
 
 
+def _column_sources(col):
+    """The regions a column of spectra shows: one, or the several of a merged
+    column (``col["merge"]``), each a dict with "fit", or "name" and "curves"."""
+    return list(col["merge"]) if "merge" in col else [col]
+
+
 def _column_name(col):
-    """The name of the region a column shows."""
+    """The name of the region a column shows; of a merged column, the names
+    of its regions joined by +."""
+    if "merge" in col:
+        return " + ".join(_column_name(src) for src in col["merge"])
     return col.get("name") or col["fit"].model.spec.name
 
 
@@ -1037,13 +1046,80 @@ def _column_trace(col, T):
             np.asarray(c["fit"], float))
 
 
+def _stretches(parts, spectrum, lim, tol):
+    """The measured spectrum outside the regions of a merged column, as a
+    list of (ppm, data) to draw without a fit: between two regions that do
+    not touch and, when the axis has limits, from the outermost regions out
+    to the limits.  ``parts`` are the (ppm, data, fit) of the regions at one
+    temperature, ``spectrum`` the (ppm, data) they were cut from, or None
+    (nothing is drawn then), ``lim`` the limits of the axis (downfield,
+    upfield) or None.  Returns None when there is such a stretch to draw but
+    the regions are not pieces of this spectrum, their points not being found
+    in it within ``tol``: it was processed again since the fit."""
+    if spectrum is None:
+        return []
+    sx, sy = (np.asarray(v, float) for v in spectrum)
+    order = np.argsort(sx)
+    sx, sy = sx[order], sy[order]
+    ends = []
+    for x, yd, _ in parts:
+        i, j = int(np.argmin(x)), int(np.argmax(x))
+        ends.append((float(x[i]), float(yd[i]), float(x[j]), float(yd[j])))
+    ends.sort()
+    # (from, the height there, to, the height there); no height at a limit
+    spans = []
+    if lim is not None and ends[0][0] > lim[1]:
+        spans.append((lim[1] - 5e-6, None, ends[0][0], ends[0][1]))
+    reach, y_reach = ends[0][2], ends[0][3]
+    for lo, y_lo, hi, y_hi in ends[1:]:
+        if lo > reach:
+            spans.append((reach, y_reach, lo, y_lo))
+        if hi > reach:
+            reach, y_reach = hi, y_hi
+    if lim is not None and reach < lim[0]:
+        spans.append((reach, y_reach, lim[0] + 5e-6, None))
+    if not spans:
+        return []
+    if sx.size < 2:
+        return None
+    # every point of a region is a point of the spectrum (a session keeps its
+    # curves to the fifth decimal of a ppm, and not every point of a long one)
+    for x, yd, _ in parts:
+        k = np.clip(np.searchsorted(sx, x), 1, sx.size - 1)
+        k = np.where(np.abs(sx[k - 1] - x) <= np.abs(sx[k] - x), k - 1, k)
+        if float(np.max(np.abs(sx[k] - x))) > 2e-5 or float(np.max(np.abs(sy[k] - yd))) > tol:
+            return None
+    out = []
+    for a, ya, b, yb in spans:
+        inside = (sx > a) & (sx < b)
+        bx, by = sx[inside], sy[inside]
+        if ya is not None:
+            bx, by = np.concatenate([[a], bx]), np.concatenate([[ya], by])
+        if yb is not None:
+            bx, by = np.concatenate([bx, [b]]), np.concatenate([by, [yb]])
+        if bx.size >= 2:
+            out.append((bx, by))
+    return out
+
+
+def _column_spectrum(col, T):
+    """(ppm, data) of the measured spectrum at T that a merged column carries
+    in "spectra", or None."""
+    best = None
+    for sp in col.get("spectra") or []:
+        d = abs(float(sp["T"]) - float(T))
+        if d <= 0.3 and (best is None or d < best[0]):
+            best = (d, sp)
+    return None if best is None else (best[1]["ppm"], best[1]["data"])
+
+
 def _column_axis(col):
     """The chemical-shift axis asked for a region column, checked:
     ``((downfield, upfield), step)``, each None when not asked for.  ``xlim``
     holds the two limits in ppm, in either order; ``tick`` the distance
     between ticks."""
     xlim, tick = col.get("xlim"), col.get("tick")
-    name = _column_name(col)
+    name = "merge" if "merge" in col else _column_name(col)
     lim = step = None
     if xlim is not None:
         try:
@@ -1146,13 +1222,24 @@ def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
     region column may also carry "xlim", the two limits of
     its chemical-shift axis in ppm, and "tick", the distance between its
     ticks; without them the axis spans the region and the ticks are chosen
-    automatically.  Every trace is scaled to its own fitted maximum (the
+    automatically.  A merged column, {"merge": [region, region, ...], "temps",
+    "hide"} with each region a dict holding "fit" or "name" and "curves",
+    draws several regions on one chemical-shift axis: at each temperature
+    their traces share one baseline and one scale, so that their heights
+    compare as in the spectrum.  Its axis runs from the first region to the
+    last or, with "xlim", between those limits; a region outside them is left
+    out.  When the column carries "spectra" (dicts with T, ppm and data: the
+    spectra the regions were cut from), the measured spectrum is drawn,
+    without a fit, wherever the axis shows no region: between two regions
+    that do not touch, and out to the limits.  Without them those stretches
+    stay empty.  A merged column is as wide as that many columns.  Every trace is scaled to its own fitted maximum (the
     highest point shown, when limits cut the region); each region column has
     its own reversed ppm axis and no vertical axis.  ``font`` is the size of
     the text in points, ``lines`` the thickness of the spectrum, that of the
     fit and the colour of the fit.  To be called with the settings of ``_stack_rc(font)`` in force, and
     they must still be when the figure is saved.  Returns the figure and the
-    temperatures that had no spectrum, per region column."""
+    temperatures that had no spectrum, per region drawn (one list for a
+    plain column, one for each region of a merged column, in order)."""
     # the axes asked for are checked before a figure exists
     axis = [(None, None) if "labels" in c else _column_axis(c) for c in columns]
     ncol = max(len(columns), 1)
@@ -1161,7 +1248,9 @@ def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
     # 9 pt: two lines of text, which grow or shrink with the font
     height = 0.50 * max(nmax, 2) + 0.55 + 2.4 * (font - FIGURE_FONT) / 72.0
     label_col = any("labels" in c for c in columns)
-    ratios = [0.16 if "labels" in c else 1.0 for c in columns]
+    # a merged column is as wide as the columns it replaces
+    units = {i: len(_column_sources(c)) for i, c in enumerate(columns) if "labels" not in c}
+    ratios = [0.16 if "labels" in c else float(units[i]) for i, c in enumerate(columns)]
     gap = 1.35
     lw_data, lw_fit, fit_color = lines
     missing = []
@@ -1184,18 +1273,24 @@ def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
                 continue
             temps = col["temps"]
             hide = list(col.get("hide") or [False] * len(temps))
-            lost, traces = [], []
+            sources = _column_sources(col)
+            lost, traces = [[] for _ in sources], []
             for T, h in zip(temps, hide):
-                tr = _column_trace(col, T)
-                if tr is None:
-                    lost.append(T)
-                    continue
-                traces.append((T, h, tr))
+                parts = [_column_trace(src, T) for src in sources]
+                for k, tr in enumerate(parts):
+                    if tr is None:
+                        lost[k].append(T)
+                parts = [tr for tr in parts if tr is not None]
+                if parts:
+                    traces.append((T, h, parts))
             xlo, xhi = np.inf, -np.inf
-            for n, (T, h, (x, yd, yf)) in enumerate(traces):
+            for n, (T, h, parts) in enumerate(traces):
                 # scale by the fitted curve, not the data: a noise spike is
-                # not the height of the signal
-                base = float(np.median(yf))
+                # not the height of the signal.  The regions of a merged
+                # column share the baseline and the scale: they are parts of
+                # one spectrum.
+                base = float(np.median(parts[0][2] if len(parts) == 1
+                                       else np.concatenate([yf for _, _, yf in parts])))
                 if lim is not None:
                     # only what lies between the limits is drawn, and it is
                     # scaled to its own highest point; the baseline is still
@@ -1203,21 +1298,47 @@ def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
                     # (half a unit of the fifth decimal of slack: a session
                     # holds its curves rounded there, and a point sitting on a
                     # limit must be in or out the same way from either source)
-                    keep = (x <= lim[0] + 5e-6) & (x >= lim[1] - 5e-6)
-                    if int(keep.sum()) < 2:
+                    cut = []
+                    for x, yd, yf in parts:
+                        keep = (x <= lim[0] + 5e-6) & (x >= lim[1] - 5e-6)
+                        if int(keep.sum()) >= 2:
+                            cut.append((x[keep], yd[keep], yf[keep]))
+                    if not cut:
+                        hi_ = max(float(x.max()) for x, _, _ in parts)
+                        lo_ = min(float(x.min()) for x, _, _ in parts)
+                        if "merge" in col:
+                            raise ValueError(
+                                f"merge: no fitted region lies between {lim[0]:g} and {lim[1]:g} ppm "
+                                f"({_column_name(col)}: from {hi_:.3f} to {lo_:.3f} ppm)")
                         raise ValueError(
                             f"{_column_name(col)}: no data between {lim[0]:g} and {lim[1]:g} ppm "
-                            f"(the region runs from {float(x.max()):.3f} to {float(x.min()):.3f} ppm)")
-                    x, yd, yf = x[keep], yd[keep], yf[keep]
-                top = float(np.max(yf) - base)
+                            f"(the region runs from {hi_:.3f} to {lo_:.3f} ppm)")
+                    parts = cut
+                top = max(float(np.max(yf) - base) for _, _, yf in parts)
                 if not top > 0:
                     top = 1.0
                 off = n * gap
-                # the experimental trace must stay visible under the fit, as
-                # on the page: black wider than the red line drawn over it
-                ax.plot(x, (yd - base) / top + off, color="black", lw=lw_data, zorder=2)
-                ax.plot(x, (yf - base) / top + off, color=fit_color, lw=lw_fit, zorder=3)
-                xlo, xhi = min(xlo, float(x.min())), max(xhi, float(x.max()))
+                for x, yd, yf in parts:
+                    # the experimental trace must stay visible under the fit, as
+                    # on the page: black wider than the red line drawn over it
+                    ax.plot(x, (yd - base) / top + off, color="black", lw=lw_data, zorder=2)
+                    ax.plot(x, (yf - base) / top + off, color=fit_color, lw=lw_fit, zorder=3)
+                    xlo, xhi = min(xlo, float(x.min())), max(xhi, float(x.max()))
+                if "merge" in col:
+                    # outside the fitted regions, the measured spectrum where
+                    # the column carries it: between regions that do not
+                    # touch, and out to the limits of the axis when it has
+                    # some.  A signal there taller than the fitted ones is cut
+                    # off at the height of the row: it is not what the figure
+                    # is about, and must not run into the row above.
+                    extra = _stretches(parts, _column_spectrum(col, T), lim, 0.005 * top)
+                    if extra is None:
+                        raise ValueError(
+                            f"merge: the spectrum at {T:g} K has changed since the fit (the spectra "
+                            "were processed again): fit again, then make the figure")
+                    for bx, by in extra:
+                        ax.plot(bx, np.clip((by - base) / top, -0.15, 1.2) + off,
+                                color="black", lw=lw_data, zorder=2)
                 if not h and not label_col:
                     # behind the traces: a white box in front of them cut a
                     # notch out of the baseline where the label sat
@@ -1238,7 +1359,7 @@ def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
                 ax.spines[side].set_visible(False)
             ax.tick_params(axis="x", direction="in", length=3, width=0.8)
             ax.set_xlabel("$\\delta$ (ppm)")
-            missing.append(lost)
+            missing.extend(lost)
         fig.tight_layout(pad=0.3, w_pad=0.4)
         if ncol > 1:
             # Place the columns by hand: tight_layout leaves room for the
@@ -1283,18 +1404,20 @@ def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
                     need = (over.get(i - 1, (0.0, 0.0))[1] + over.get(i, (0.0, 0.0))[0]) \
                         / (fig.dpi * float(width_in)) + 1.0 / 25.4 / float(width_in)
                     gaps[i] = max(gap, need)
+            # the width of one plain column; a merged column takes one per region
+            n_unit = sum(units.values())
             if over:
-                w_reg = (right - left - sum(wlab.values()) - sum(gaps)) / max(n_reg, 1)
+                w_reg = (right - left - sum(wlab.values()) - sum(gaps)) / max(n_unit, 1)
             else:
                 n_gaps = sum(1 for i in range(1, ncol) if "labels" not in columns[i - 1])
-                w_reg = (right - left - sum(wlab.values()) - gap * n_gaps) / max(n_reg, 1)
+                w_reg = (right - left - sum(wlab.values()) - gap * n_gaps) / max(n_unit, 1)
             if w_reg * float(width_in) < 0.3:
                 raise ValueError(f"width: {float(width_in):.3g} in is too narrow for {n_reg} "
                                  f"column{'s' if n_reg != 1 else ''} of spectra: give the figure more width")
             x = left
             for i, ax in enumerate(axes[0]):
                 x += gaps[i]
-                w = wlab.get(i, w_reg)
+                w = wlab[i] if i in wlab else w_reg * units[i]
                 ax.set_position([x, bottom, w, height])
                 x += w
     except Exception:
