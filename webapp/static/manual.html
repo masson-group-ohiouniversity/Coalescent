@@ -84,7 +84,7 @@ footer{margin-top:50px;font-size:12px;color:var(--muted)}
 </nav>
 <main>
 <h1 id="coalescent-user-manual">Coalescent — user manual</h1>
-<p>Version 1.0.2. Coalescent fits exchange-broadened NMR lineshapes recorded at
+<p>Version 1.0.3. Coalescent fits exchange-broadened NMR lineshapes recorded at
 several temperatures and returns the activation parameters ΔH‡, ΔS‡ and ΔG‡
 of the exchange. When the exchanging sites are unequally populated it also
 returns the ground-state ΔH°, ΔS° and ΔG° from the same spectra, and the
@@ -416,11 +416,12 @@ black without a fit, because nothing was fitted there; a signal there that is
 taller than the fitted ones is cut off at the height of the row. Limits for a
 merged column go on the <code>merge</code> line, not after one of its regions. Several
 <code>merge</code> lines make several such columns; a region can be in one only.</p>
-<p>Four more lines are optional, anywhere in the specification:</p>
+<p>Five more lines are optional, anywhere in the specification:</p>
 <pre><code>font: 8
 line: 1, 0.4, green
 width: 3.5
 format: png, pdf, svg
+unit: C
 </code></pre>
 <p><code>font</code> is the size of the text in points (9 without the line). <code>line</code> gives
 the thickness of the spectrum, then that of the fit, in points, and the colour
@@ -431,7 +432,12 @@ unit, as in <code>width: 8.9 cm</code>; it takes the place of the width chosen i
 list. <code>format</code> names the file types, and the figure is written once in each,
 under the file name with that extension: png, jpg, tif, pdf, svg, eps, ps or
 webp (png without the line). In pdf, svg and eps the text stays text, so the
-figure can still be edited in a drawing program.</p>
+figure can still be edited in a drawing program. <code>unit: C</code> writes the
+temperatures in degrees Celsius in place of kelvin, so that 298.15 K is written
+25; the word <code>Celsius</code> alone on a line does the same. <code>unit: K</code> and <code>Kelvin</code>
+are accepted and change nothing, kelvin being what the figure uses without
+them. The spectra of a column are listed in kelvin, or by their number, either
+way.</p>
 <div class="figrow">
 <figure>
 <img src="docs/dmf_stack.png" width="330" alt="Stack of seven DMF spectra from 350 to 440 K with the fitted lineshapes in red">
@@ -785,7 +791,7 @@ start of the tab-by-tab fit that cannot catch up with the first.</p>
 <h2 id="10-citing">10. Citing</h2>
 <p>See <a href="https://github.com/masson-group-ohiouniversity/Coalescent/blob/main/CITATION.cff">CITATION.cff</a>. Coalescent is released under the MIT
 license; the bundled Plotly library is MIT-licensed by Plotly, Inc.</p>
-<footer>Coalescent 1.0.2. Generated from <code>MANUAL.md</code> by <code>tools/build_docs.py</code>.</footer>
+<footer>Coalescent 1.0.3. Generated from <code>MANUAL.md</code> by <code>tools/build_docs.py</code>.</footer>
 </main>
 </div>
 </body>

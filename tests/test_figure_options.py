@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The options of the stack figure (step 4): ``font``, ``format``, ``line``,
-``width``, ``merge``, and the limits and tick step of a region's
+``width``, ``unit``, ``merge``, and the limits and tick step of a region's
 chemical-shift axis.
 
 All are optional.  Without them the figure must be what it was before they
@@ -35,8 +35,8 @@ import matplotlib.pyplot as plt                                         # noqa: 
 from matplotlib.colors import to_hex                                    # noqa: E402
 
 from coalescent.report import (FIGURE_FORMATS, _draw_stack, _stack_rc,  # noqa: E402
-                               figure_lines, figure_options, figure_width,
-                               plot_stack_figure, write_stack_figure)
+                               _t_label, figure_lines, figure_options, figure_unit,
+                               figure_width, plot_stack_figure, write_stack_figure)
 
 FAILED = []
 
@@ -383,6 +383,44 @@ def main():
         w = [ax.get_position().width for ax in fig.axes]
         plt.close(fig)
     check(abs(w[1] / w[0] - 2.0) < 1e-6, "two merged regions take the width of two columns (%.3f)" % (w[1] / w[0]))
+
+    print("unit: the temperatures in kelvin or in degrees Celsius (DMF example)")
+    check(figure_unit() == "K" and all(figure_unit(u) == "K" for u in ("K", "k", "Kelvin")),
+          "unit: nothing asked is kelvin; K and Kelvin are kelvin")
+    check(all(figure_unit(u) == "C" for u in ("C", "c", "Celsius", "\u00b0C", " celsius ")), "unit: C, Celsius and \u00b0C are degrees Celsius")
+    check(all(refuses(figure_unit, u) for u in ("F", "", "warm", 3)), "unit: anything else is refused")
+    check([_t_label(T, None, "C") for T in (298.15, 350, 273.15, 248, 263.15)] == ["25", "76.85", "0", "\u221225.15", "\u221210"],
+          "Celsius labels: 298.15 K is 25, 350 K is 76.85, 248 K is \u221225.15 with a true minus sign")
+    check([_t_label(T, 0, "C") for T in (298.15, 350, 273, 248)] == ["25", "77", "0", "\u221225"]
+          and _t_label(248, 1, "C") == "\u221225.2" and _t_label(273.15, 1, "C") == "0.0",
+          "Celsius labels with decimals asked for: rounded on the decimal digits, no minus zero")
+    check([_t_label(T) for T in (298.15, 350, 248)] == ["298.15", "350", "248"] and _t_label(298.15, 1) == "298.2",
+          "kelvin labels are what they were")
+
+    def texts(cols, unit=None):
+        """The temperature labels of each column of the figure, bottom to top."""
+        with plt.rc_context(_stack_rc(9.0)):
+            fig, _ = _draw_stack(cols, 3.3, 9.0, figure_lines(), figure_unit(unit))
+            out = [[t.get_text() for t in ax.texts] for ax in fig.axes]
+            plt.close(fig)
+        return out
+
+    reg_col = {"fit": fits["NCH3 rotation"], "temps": temps, "hide": [False] * 3}
+    check(texts([reg_col]) == [["350", "390", "440"]] and texts([reg_col], "K") == [["350", "390", "440"]],
+          "labels beside the traces are in kelvin without the line, and with unit: K")
+    check(texts([reg_col], "C") == [["76.85", "116.85", "166.85"]], "with unit: C they are in degrees Celsius")
+    check(texts([{"labels": temps, "decimals": 0}, reg_col], "celsius") == [["77", "117", "167"], []],
+          "a column of temperatures follows the unit, with the decimals asked for")
+    with tempfile.TemporaryDirectory(prefix="coalescent_figunit_") as tmp:
+        k0 = write_stack_figure([reg_col], tmp, "k0", 3.3)
+        k1 = write_stack_figure([reg_col], tmp, "k1", 3.3, unit="Kelvin")
+        c1 = write_stack_figure([reg_col], tmp, "c1", 3.3, unit="C")
+        check(same(k0["files"][0], k1["files"][0]), "unit: K gives the figure made without the line, to the pixel")
+        A, B = pixels(k0["files"][0]).astype(int), pixels(c1["files"][0]).astype(int)
+        differ = np.nonzero(np.abs(A - B).max(axis=2) > 0) if A.shape == B.shape else None
+        check(differ is not None and differ[0].size > 0 and differ[1].max() < 0.3 * A.shape[1],
+              "unit: C changes the labels at the left and nothing else in the picture")
+        check(refuses(write_stack_figure, [reg_col], tmp, "x", 3.3, unit="F"), "an unknown unit is refused by the figure")
 
     print("the figure box in the session file")
     from coalescent.session import FILENAME, build_session, keep_figure_box, write_session

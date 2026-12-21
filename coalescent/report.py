@@ -865,16 +865,29 @@ def write_group_outputs(L, fits_by_name, outdir, units=None, line="global",
     return payload
 
 
-def _t_label(T, dec=None):
+def _t_label(T, dec=None, unit="K"):
     """A temperature for a figure label.  With ``dec`` decimals it is rounded
     half up on the decimal digits (298.15 -> 298.2), not on the binary
     value, which sits just below 298.15 and would round down; without,
-    it is written as entered (298.15, 275.5, 298)."""
+    it is written as entered (298.15, 275.5, 298).  ``T`` is in kelvin; with
+    ``unit`` "C" the label is in degrees Celsius (298.15 -> 25, 248 ->
+    -25.15), a temperature below zero with a true minus sign."""
     from decimal import Decimal, ROUND_HALF_UP
+    if unit != "C":
+        if dec is None:
+            return f"{round(float(T), 2):g}"
+        q = Decimal(1).scaleb(-int(dec))
+        return str(Decimal(repr(round(float(T), 6))).quantize(q, rounding=ROUND_HALF_UP))
+    # the subtraction is done on the decimal digits too: 298.15 - 273.15 is
+    # 25, not 24.999999999999977
+    c = Decimal(repr(round(float(T), 6))) - Decimal("273.15")
     if dec is None:
-        return f"{round(float(T), 2):g}"
-    q = Decimal(1).scaleb(-int(dec))
-    return str(Decimal(repr(round(float(T), 6))).quantize(q, rounding=ROUND_HALF_UP))
+        text = f"{float(round(c, 2)):g}"
+    else:
+        text = str(c.quantize(Decimal(1).scaleb(-int(dec)), rounding=ROUND_HALF_UP))
+    if float(text) == 0:
+        text = text.lstrip("-")                      # no "-0"
+    return text.replace("-", "\u2212")
 
 
 def _fit_trace(fit, T):
@@ -904,6 +917,7 @@ FIGURE_FONT = 9.0
 FIGURE_FONT_RANGE = (4.0, 24.0)
 FIGURE_LINES = (1.0, 0.4, "crimson")  # the spectrum and the fit drawn over it, in points; the colour of the fit
 FIGURE_LINE_RANGE = (0.1, 5.0)
+FIGURE_UNIT = "K"                     # temperatures are written in kelvin
 FIGURE_WIDTH = 3.3                    # inches: one journal column
 FIGURE_WIDTH_RANGE = (1.0, 20.0)      # inches
 FIGURE_MAX_TICKS = 60
@@ -984,6 +998,21 @@ def figure_lines(spectrum=None, fit=None, color=None):
                              "or blue, or #rrggbb)")
         out.append(c)
     return tuple(out)
+
+
+def figure_unit(unit=None):
+    """The unit the temperatures of the stack figure are written in, checked:
+    "K" (also for None, "kelvin") or "C" ("celsius", "°C").  The spectra of
+    a column are named in kelvin either way; only what is written changes."""
+    if unit is None:
+        return FIGURE_UNIT
+    u = str(unit).strip().lower().replace("\u00b0", "").replace("deg", "").strip(" .")
+    if u in ("k", "kelvin", "kelvins"):
+        return "K"
+    if u in ("c", "celsius"):
+        return "C"
+    raise ValueError("unit: the temperatures are written in kelvin or in degrees Celsius "
+                     "(unit: K or unit: C)")
 
 
 def figure_width(width=None):
@@ -1160,21 +1189,24 @@ def _stack_rc(font):
 
 
 def write_stack_figure(columns, outdir, name=None, width_in=None, font=None, formats=None,
-                       spectrum=None, fit=None, color=None):
+                       spectrum=None, fit=None, color=None, unit=None):
     """The stack figure (see ``_draw_stack`` for ``columns``) written to
     ``outdir`` once in every format asked for, as ``<stem>.<format>``; the
-    options are those of ``figure_options``, ``figure_lines`` and
-    ``figure_width`` (``width_in``: 3.3 in when None).  Returns a dict: ``files``, the
+    options are those of ``figure_options``, ``figure_lines``,
+    ``figure_width`` (``width_in``: 3.3 in when None) and ``figure_unit``
+    (``unit``: the temperatures are written in kelvin, or in degrees Celsius
+    with "C").  Returns a dict: ``files``, the
     paths written, in the order asked for; ``png``, the figure as PNG bytes
     for a preview (the PNG file itself when one was written); ``missing``,
     the temperatures that had no spectrum, per region column."""
     import io
     stem, font, formats = figure_options(name, font, formats)
     lines = figure_lines(spectrum, fit, color)
+    unit = figure_unit(unit)
     width_in = figure_width(width_in)
     files, png = [], None
     with plt.rc_context(_stack_rc(font)):
-        fig, missing = _draw_stack(columns, width_in, font, lines)
+        fig, missing = _draw_stack(columns, width_in, font, lines, unit)
         try:
             for fmt in formats:
                 path = os.path.join(outdir, f"{stem}.{fmt}")
@@ -1193,15 +1225,16 @@ def write_stack_figure(columns, outdir, name=None, width_in=None, font=None, for
 
 
 def plot_stack_figure(columns, outpath, width_in=None, font=None, spectrum=None, fit=None,
-                      color=None):
+                      color=None, unit=None):
     """The stack figure in one file, ``outpath``, whose extension gives the
     format.  Returns the temperatures that had no spectrum, per region
     column."""
     font = figure_options(None, font)[1]
     lines = figure_lines(spectrum, fit, color)
+    unit = figure_unit(unit)
     width_in = figure_width(width_in)
     with plt.rc_context(_stack_rc(font)):
-        fig, missing = _draw_stack(columns, width_in, font, lines)
+        fig, missing = _draw_stack(columns, width_in, font, lines, unit)
         try:
             fig.savefig(outpath)
         finally:
@@ -1209,7 +1242,7 @@ def plot_stack_figure(columns, outpath, width_in=None, font=None, spectrum=None,
     return missing
 
 
-def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
+def _draw_stack(columns, width_in, font, lines=FIGURE_LINES, unit=FIGURE_UNIT):
     """Publication stack of fitted spectra: one column per region, the
     chosen temperatures bottom to top, data in black, fit in red, the
     temperature at the left of each trace.  ``columns`` is a list of dicts:
@@ -1264,7 +1297,7 @@ def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
                 # the longest one below, so it ends against the spectra
                 dec = col.get("decimals")
                 for n, T in enumerate(col["labels"]):
-                    ax.text(0.0, n * gap + 0.05, _t_label(T, dec),
+                    ax.text(0.0, n * gap + 0.05, _t_label(T, dec, unit),
                             transform=ax.get_yaxis_transform(), ha="left",
                             va="bottom", fontsize=font)
                 ax.set_xlim(0, 1)
@@ -1342,7 +1375,7 @@ def _draw_stack(columns, width_in, font, lines=FIGURE_LINES):
                 if not h and not label_col:
                     # behind the traces: a white box in front of them cut a
                     # notch out of the baseline where the label sat
-                    ax.text(0.02, off + 0.05, _t_label(T),
+                    ax.text(0.02, off + 0.05, _t_label(T, None, unit),
                             transform=ax.get_yaxis_transform(),
                             ha="left", va="bottom", fontsize=font, zorder=1)
             if np.isfinite(xlo):

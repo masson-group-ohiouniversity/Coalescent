@@ -1,6 +1,6 @@
 # Coalescent — user manual
 
-Version 1.0.2. Coalescent fits exchange-broadened NMR lineshapes recorded at
+Version 1.0.3. Coalescent fits exchange-broadened NMR lineshapes recorded at
 several temperatures and returns the activation parameters ΔH‡, ΔS‡ and ΔG‡
 of the exchange. When the exchanging sites are unequally populated it also
 returns the ground-state ΔH°, ΔS° and ΔG° from the same spectra, and the
@@ -382,13 +382,14 @@ taller than the fitted ones is cut off at the height of the row. Limits for a
 merged column go on the `merge` line, not after one of its regions. Several
 `merge` lines make several such columns; a region can be in one only.
 
-Four more lines are optional, anywhere in the specification:
+Five more lines are optional, anywhere in the specification:
 
 ```
 font: 8
 line: 1, 0.4, green
 width: 3.5
 format: png, pdf, svg
+unit: C
 ```
 
 `font` is the size of the text in points (9 without the line). `line` gives
@@ -400,7 +401,12 @@ unit, as in `width: 8.9 cm`; it takes the place of the width chosen in the
 list. `format` names the file types, and the figure is written once in each,
 under the file name with that extension: png, jpg, tif, pdf, svg, eps, ps or
 webp (png without the line). In pdf, svg and eps the text stays text, so the
-figure can still be edited in a drawing program.
+figure can still be edited in a drawing program. `unit: C` writes the
+temperatures in degrees Celsius in place of kelvin, so that 298.15 K is written
+25; the word `Celsius` alone on a line does the same. `unit: K` and `Kelvin`
+are accepted and change nothing, kelvin being what the figure uses without
+them. The spectra of a column are listed in kelvin, or by their number, either
+way.
 
 <div class="figrow">
 <figure>

@@ -1330,8 +1330,9 @@ class Handler(BaseHTTPRequestHandler):
         the text in points; ``formats``, the file types to write (one file
         each; PNG when none is named); ``spectrum`` and ``fit``, the
         thickness of those two lines in points, and ``color``, the colour of
-        the fit; ``width_in``, the width of the figure in inches (3.3 when
-        absent); a column with ``merge``, a list of regions, in place of
+        the fit; ``unit``, "C" to write the temperatures in degrees Celsius
+        (kelvin when absent); ``width_in``, the width of the figure in inches
+        (3.3 when absent); a column with ``merge``, a list of regions, in place of
         ``region`` draws those on one axis (``all`` true: the list is every
         region, and one that was not fitted is left out without a word); and,
         on a region or merged column,
@@ -1406,7 +1407,7 @@ class Handler(BaseHTTPRequestHandler):
                                       cfg.get("width_in"),
                                       font=cfg.get("font"), formats=cfg.get("formats"),
                                       spectrum=cfg.get("spectrum"), fit=cfg.get("fit"),
-                                      color=cfg.get("color"))
+                                      color=cfg.get("color"), unit=cfg.get("unit"))
         except ValueError as exc:                       # an option the figure cannot take
             return self._err(str(exc))
         missing = made["missing"]

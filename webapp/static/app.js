@@ -1853,9 +1853,12 @@ const FIG_FORMATS = ['png', 'jpg', 'jpeg', 'tif', 'tiff', 'pdf', 'svg', 'eps', '
 // a merged column are written on the line of one of its regions, and a line
 // for another must list the same.  A region may be followed by the limits of its chemical-shift axis
 // and a tick step: "1, 8.40, 7.80, 0.1: 258, 268".
-// Returns {columns, font, formats, spectrum, fit, color, width}, width in
-// inches, an option being null when it is not given, or a message as a
-// string.  A column is {labels, decimals} (temperatures only), {region,
+// The temperatures are written in kelvin; a line "Celsius", or "unit: C",
+// writes them in degrees Celsius ("Kelvin" and "unit: K" are accepted and
+// change nothing).  The spectra of a column are named in kelvin either way.
+// Returns {columns, font, formats, spectrum, fit, color, width, unit}, width
+// in inches, unit "C" or "K", an option being null when it is not given, or
+// a message as a string.  A column is {labels, decimals} (temperatures only), {region,
 // temps, hide, xlim, tick} or, merged, {merge: [region, ...], all, temps,
 // hide, xlim, tick}, all being true when the merge line named no region.
 function findFigureRegion(key) {
@@ -1866,10 +1869,20 @@ function findFigureRegion(key) {
 function parseFigureSpec(text) {
   let cols = [];
   const merges = [];
-  let font = null, formats = null, spectrum = null, fit = null, color = null, width = null;
+  let font = null, formats = null, spectrum = null, fit = null, color = null, width = null, unit = null;
   for (const raw of String(text || '').split('\n')) {
     const line = raw.trim();
     if (!line) continue;
+    // the unit the temperatures are written in: the word alone, or "unit: C"
+    const un = line.match(/^(celsius|kelvin)\s*[:;]?$/i) || line.match(/^units?\s*[:;=]\s*(.*)$/i);
+    if (un) {
+      const v = un[1].trim().toLowerCase().replace(/°|deg|\./g, '').trim();
+      const u = (v === 'c' || v === 'celsius') ? 'C' : (v === 'k' || v === 'kelvin') ? 'K' : null;
+      if (!u) return `"${line}": unit takes K or C: the temperatures are written in kelvin or in degrees Celsius (unit: C, or the word Celsius alone on a line)`;
+      if (unit && unit !== u) return `"${line}": the unit is given twice, once as kelvin and once as Celsius: keep one`;
+      unit = u;
+      continue;
+    }
     if (/^merge(?![\w.-])/i.test(line)) {
       // merge, then if wanted the limits of the axis (and the tick step),
       // then if wanted a colon and the regions; without regions, all of them
@@ -1999,7 +2012,7 @@ function parseFigureSpec(text) {
     cols = cols.filter((c, i) => !at.slice(1).includes(i));
   }
   if (!cols.some(c => c.region || c.merge)) return 'Write at least one region column.';
-  return {columns: cols, font, formats, spectrum, fit, color, width};
+  return {columns: cols, font, formats, spectrum, fit, color, width, unit};
 }
 
 $('#btn-figure').onclick = async () => {
@@ -2028,7 +2041,7 @@ $('#btn-figure').onclick = async () => {
     // a width line in the specification takes the place of the list's choice
     const j = await api('/api/figure', {job: S.job, columns, width_in: spec.width != null ? spec.width : +$('#figwidth').value,
                                         font: spec.font, formats: spec.formats,
-                                        spectrum: spec.spectrum, fit: spec.fit, color: spec.color,
+                                        spectrum: spec.spectrum, fit: spec.fit, color: spec.color, unit: spec.unit,
                                         outdir: $('#outdir').value, name: $('#figname').value.trim() || 'figure_stack.png',
                                         // the figure box goes into the session file, so that it reopens with it
                                         session: S.sess || null,
